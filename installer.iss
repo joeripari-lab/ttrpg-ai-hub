@@ -5,7 +5,7 @@
 [Setup]
 AppId={{8D4F2E1A-9C3B-4B7E-A2D1-6E5F4C3B2A10}
 AppName=TTRPG AI Hub
-AppVersion=1.0.0
+AppVersion=1.0.1
 DefaultDirName={localappdata}\Programs\TTRPG_AI_Hub
 DefaultGroupName=TTRPG AI Hub
 OutputDir=dist

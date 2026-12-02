@@ -18,7 +18,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.0.1"
 GITHUB_REPO = "joeripari-lab/ttrpg-ai-hub"
 INSTALLER_ASSET_PREFIX = "TTRPG_AI_Hub_Setup"
 # Installer downloads must start on one of these hosts (GitHub then redirects to its asset CDN).
