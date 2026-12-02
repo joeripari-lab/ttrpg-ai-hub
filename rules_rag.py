@@ -31,6 +31,11 @@ SYSTEM_GUIDES = {
     "dnd5e": app_paths.get_resource_path("dnd5e_assets/templates/dnd5e_system_guide.md"),
 }
 
+# Authoritative mechanics summaries appended after the persona guide (paraphrased from the user's rulebook).
+SYSTEM_RULES = {
+    "dcc": app_paths.get_resource_path("dcc_assets/templates/dcc_rules.md"),
+}
+
 STOP_WORDS = {
     "a", "an", "and", "are", "as", "at", "be", "by", "can", "could", "do", "does",
     "for", "from", "how", "i", "if", "in", "into", "is", "it", "its", "me", "my",
@@ -43,8 +48,18 @@ _INDEX_LOCK = threading.Lock()
 _INDEX_STATE: Dict[str, Any] = {
     "indexing": False,
     "current_book": "",
+    "current_system": "",
     "progress": "",
     "last_error": "",
+    # Page-level progress for the current indexing run
+    "pages_total": 0,       # pages across all books queued in this run
+    "pages_done": 0,
+    "book_pages_total": 0,  # pages in the book being indexed now
+    "book_pages_done": 0,
+    "books_total": 0,       # books queued in this run
+    "books_done": 0,
+    "percent": 100,
+    "queue": [],            # [{system, book, pages, status: queued|indexing|done}]
 }
 
 
@@ -95,12 +110,13 @@ def get_index_status() -> Dict[str, Any]:
             _INDEX_STATE["last_error"] = str(e)
     return {
         **_INDEX_STATE,
+        "queue": [dict(q) for q in _INDEX_STATE.get("queue", [])],
         "indexed_pages": counts,
         "books": books,
     }
 
 
-def _extract_pdf_pages(pdf_path: Path) -> List[tuple]:
+def _extract_pdf_pages(pdf_path: Path, on_page=None) -> List[tuple]:
     doc = fitz.open(str(pdf_path))
     rows = []
     try:
@@ -109,17 +125,36 @@ def _extract_pdf_pages(pdf_path: Path) -> List[tuple]:
             txt = re.sub(r"\s+", " ", txt).strip()
             if txt:
                 rows.append((i + 1, txt))
+            if on_page:
+                on_page(i + 1)
     finally:
         doc.close()
     return rows
+
+
+def _pdf_page_count(pdf_path: Path) -> int:
+    try:
+        with fitz.open(str(pdf_path)) as d:
+            return len(d)
+    except Exception:
+        return 0
+
+
+def _set_percent() -> None:
+    tot = _INDEX_STATE["pages_total"]
+    _INDEX_STATE["percent"] = 100 if tot <= 0 else min(100, int(_INDEX_STATE["pages_done"] * 100 / tot))
 
 
 def index_all_rules(force: bool = False, log_fn=None) -> Dict[str, Any]:
     if not _INDEX_LOCK.acquire(blocking=False):
         return {"ok": False, "message": "Indexing already in progress."}
 
-    _INDEX_STATE["indexing"] = True
-    _INDEX_STATE["last_error"] = ""
+    _INDEX_STATE.update({
+        "indexing": True, "last_error": "", "current_book": "", "current_system": "",
+        "progress": "Checking rulebooks…", "pages_total": 0, "pages_done": 0,
+        "book_pages_total": 0, "book_pages_done": 0, "books_total": 0, "books_done": 0,
+        "percent": 0, "queue": [],
+    })
     indexed_now = 0
     try:
         conn = _get_conn()
@@ -139,43 +174,81 @@ def index_all_rules(force: bool = False, log_fn=None) -> Dict[str, Any]:
                 for p in sorted(folder.rglob("*.pdf")):
                     all_targets.append((sys_key, p))
 
-        total_files = len(all_targets)
-        for idx, (sys_key, pdf_path) in enumerate(all_targets, start=1):
+        # Work out what needs (re)indexing first, so progress has a known total.
+        pending = []
+        for sys_key, pdf_path in all_targets:
             st = pdf_path.stat()
             p_str = str(pdf_path)
             if not force and p_str in existing:
                 old_mtime, old_size = existing[p_str]
                 if abs(old_mtime - st.st_mtime) < 1.0 and old_size == st.st_size:
                     continue
+            pending.append((sys_key, pdf_path, st, _pdf_page_count(pdf_path)))
 
+        _INDEX_STATE.update({
+            "books_total": len(pending),
+            "books_done": 0,
+            "pages_total": sum(n for *_, n in pending),
+            "pages_done": 0,
+            "queue": [{"system": s, "book": p.stem, "pages": n, "status": "queued"} for s, p, _, n in pending],
+        })
+        _set_percent()
+
+        for idx, (sys_key, pdf_path, st, n_pages) in enumerate(pending):
+            p_str = str(pdf_path)
             book_name = pdf_path.stem
-            _INDEX_STATE["current_book"] = book_name
-            _INDEX_STATE["progress"] = f"{idx}/{total_files}: {book_name}"
+            pages_before = _INDEX_STATE["pages_done"]
+            _INDEX_STATE.update({
+                "current_book": book_name,
+                "current_system": sys_key,
+                "book_pages_total": n_pages,
+                "book_pages_done": 0,
+                "progress": f"{idx + 1}/{len(pending)}: {book_name}",
+            })
+            _INDEX_STATE["queue"][idx]["status"] = "indexing"
             if log_fn:
-                log_fn(f"[RulesRAG] Indexing [{sys_key.upper()}] {book_name}...")
+                log_fn(f"[RulesRAG] Indexing [{sys_key.upper()}] {book_name} ({n_pages} pages)...")
 
             # Remove stale rows for this book if re-indexing
             conn.execute("DELETE FROM rules_fts WHERE system=? AND book=?;", (sys_key, book_name))
             conn.execute("DELETE FROM indexed_files WHERE path=?;", (p_str,))
 
-            pages = _extract_pdf_pages(pdf_path)
-            if pages:
-                conn.executemany(
-                    "INSERT INTO rules_fts(system, book, page, content) VALUES (?, ?, ?, ?);",
-                    [(sys_key, book_name, pno, txt) for pno, txt in pages],
-                )
+            def _on_page(done, _base=pages_before):
+                _INDEX_STATE["book_pages_done"] = done
+                _INDEX_STATE["pages_done"] = _base + done
+                _set_percent()
+
+            # Read and index page by page, so progress reflects the real work (the index write
+            # is the slow part). Everything for this book commits together below.
+            text_pages = 0
+            doc = fitz.open(str(pdf_path))
+            try:
+                for i in range(len(doc)):
+                    txt = re.sub(r"\s+", " ", doc[i].get_text("text") or "").strip()
+                    if txt:
+                        conn.execute(
+                            "INSERT INTO rules_fts(system, book, page, content) VALUES (?, ?, ?, ?);",
+                            (sys_key, book_name, i + 1, txt),
+                        )
+                        text_pages += 1
+                    _on_page(i + 1)
+            finally:
+                doc.close()
             conn.execute(
                 "INSERT INTO indexed_files(path, system, book, mtime, size, page_count) VALUES (?, ?, ?, ?, ?, ?);",
-                (p_str, sys_key, book_name, st.st_mtime, st.st_size, len(pages)),
+                (p_str, sys_key, book_name, st.st_mtime, st.st_size, text_pages),
             )
             conn.commit()
             indexed_now += 1
+            _INDEX_STATE["queue"][idx]["status"] = "done"
+            _INDEX_STATE["books_done"] = idx + 1
+            _INDEX_STATE["pages_done"] = pages_before + n_pages
+            _set_percent()
             if log_fn:
-                log_fn(f"[RulesRAG] Indexed {book_name} ({len(pages)} text pages).")
+                log_fn(f"[RulesRAG] Indexed {book_name} ({text_pages} text pages).")
 
         conn.close()
-        _INDEX_STATE["current_book"] = ""
-        _INDEX_STATE["progress"] = "Ready"
+        _INDEX_STATE.update({"current_book": "", "current_system": "", "progress": "Ready", "percent": 100})
         return {"ok": True, "indexed_files": indexed_now, "status": get_index_status()}
     except Exception as e:
         _INDEX_STATE["last_error"] = str(e)
@@ -258,6 +331,16 @@ def build_dm_system_prompt(system: str, user_query: str, top_k: int = 6) -> tupl
         try:
             guide_text = guide_path.read_text(encoding="utf-8").strip()
             guide_block = f"\n\nSYSTEM GUIDE & PERSONA DIRECTIVES ({label}):\n{guide_text}\n"
+        except Exception:
+            pass
+    rules_path = SYSTEM_RULES.get(sys_key)
+    if rules_path and rules_path.exists():
+        try:
+            rules_text = rules_path.read_text(encoding="utf-8").strip()
+            guide_block += (
+                f"\n\nAUTHORITATIVE RULES REFERENCE ({label}) — use these formulas over anything else:\n"
+                f"{rules_text}\n"
+            )
         except Exception:
             pass
 

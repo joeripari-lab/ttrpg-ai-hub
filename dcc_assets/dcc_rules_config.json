@@ -1,50 +1,77 @@
 {
+  "rules_version": 2,
   "stat_mod_brackets": [
     {
       "min": 0,
-      "max": 1,
+      "max": 0,
       "mod": 0,
-      "label": "0-1"
+      "label": "0"
     },
     {
-      "min": 2,
-      "max": 3,
+      "min": 1,
+      "max": 2,
       "mod": 1,
-      "label": "2-3"
+      "label": "1-2"
     },
     {
-      "min": 4,
+      "min": 3,
       "max": 5,
       "mod": 2,
-      "label": "4-5 (Rulebook confirmed)"
+      "label": "3-5"
     },
     {
       "min": 6,
-      "max": 7,
-      "mod": 3,
-      "label": "6-7"
-    },
-    {
-      "min": 8,
       "max": 9,
-      "mod": 4,
-      "label": "8-9"
+      "mod": 3,
+      "label": "6-9"
     },
     {
       "min": 10,
-      "max": 999,
+      "max": 19,
+      "mod": 4,
+      "label": "10-19"
+    },
+    {
+      "min": 20,
+      "max": 49,
       "mod": 5,
-      "label": "10+"
+      "label": "20-49"
+    },
+    {
+      "min": 50,
+      "max": 99,
+      "mod": 6,
+      "label": "50-99"
+    },
+    {
+      "min": 100,
+      "max": 149,
+      "mod": 7,
+      "label": "100-149"
+    },
+    {
+      "min": 150,
+      "max": 199,
+      "mod": 8,
+      "label": "150-199"
+    },
+    {
+      "min": 200,
+      "max": 299,
+      "mod": 9,
+      "label": "200-299"
+    },
+    {
+      "min": 300,
+      "max": 999999,
+      "mod": 10,
+      "label": "300+"
     }
   ],
   "formulas": {
-    "max_hp_base": 10,
-    "max_hp_con_mult": 2,
-    "max_mana_base": 5,
-    "max_mana_int_mult": 2,
-    "evade_base": 10,
-    "default_move": "30 ft",
-    "default_step": "5 ft",
+    "health_bar_slots": 10,
+    "default_move": "20 ft",
+    "default_step": "10 ft",
     "default_size": "Medium"
   }
 }

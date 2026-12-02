@@ -17,22 +17,6 @@ else:
     DATA_DIR = Path(os.environ.get("LOCALAPPDATA", os.path.expanduser("~"))) / "TTRPG_AI_Hub"
 
 
-def resolve_comfy_root(custom_path: str = "") -> Path:
-    candidates = []
-    if custom_path:
-        candidates.append(Path(custom_path))
-    if os.environ.get("COMFYUI_DIR"):
-        candidates.append(Path(os.environ["COMFYUI_DIR"]))
-    candidates.extend([
-        DATA_DIR / "ComfyUI_windows_portable",
-        Path(r"C:\ComfyUI_windows_portable"),
-    ])
-    for c in candidates:
-        if c.exists():
-            return c
-    return candidates[-1]
-
-
 def get_resource_path(rel_path: str) -> Path:
     p_data = DATA_DIR / rel_path
     if p_data.exists():
@@ -49,7 +33,6 @@ def ensure_data_dirs() -> None:
         "outputs/dcc",
         "outputs/sw5e",
         "outputs/dnd5e",
-        "studio_skills",
         "Rules/DCC TTRPG",
         "Rules/DnD 5e",
         "Rules/SW5e",

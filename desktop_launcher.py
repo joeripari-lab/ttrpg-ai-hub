@@ -9,13 +9,11 @@ import hub_server
 
 
 def _wait_for_server(url: str) -> None:
-    status_url = f"{url}/api/status"
-    for _ in range(50):
+    # Wait on the page itself: it answers instantly. (/api/status probes local LLM ports and can
+    # take several seconds on Windows when nothing is listening, which used to stall startup.)
+    for _ in range(80):
         try:
-            req = urllib.request.Request(
-                status_url, headers={hub_server.TOKEN_HEADER: hub_server.SESSION_TOKEN}
-            )
-            urllib.request.urlopen(req, timeout=1.0)
+            urllib.request.urlopen(f"{url}/", timeout=2.0)
             return
         except Exception:
             time.sleep(0.25)

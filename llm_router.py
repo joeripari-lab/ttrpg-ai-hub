@@ -1,11 +1,7 @@
-import base64
 import json
-import os
 import threading
-import time
 import urllib.error
 import urllib.request
-from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 _PULL_LOCK = threading.Lock()
@@ -161,42 +157,3 @@ def call_anthropic_api(messages: List[Dict[str, Any]], api_key: str, model: str 
     )
     texts = [b.get("text", "") for b in resp.get("content", []) if b.get("type") == "text"]
     return "\n".join(texts).strip()
-
-
-# ============================================================================
-# CLOUD IMAGE GENERATION FALLBACK (OPENAI / GEMINI IMAGEN)
-# ============================================================================
-def generate_cloud_image(prompt: str, cfg: Dict[str, Any], output_dir: Path, size: str = "1024x1024") -> Dict[str, Any]:
-    pref = cfg.get("cloud_image_provider", "auto")
-    openai_key = (cfg.get("openai_api_key") or os.environ.get("OPENAI_API_KEY", "")).strip()
-    gemini_key = (cfg.get("gemini_api_key") or os.environ.get("GEMINI_API_KEY", "")).strip()
-
-    if openai_key and pref in ("auto", "openai"):
-        allowed_sizes = {"1024x1024", "1024x1536", "1536x1024"}
-        img_size = size if size in allowed_sizes else "1024x1024"
-        resp = _http_post_json(
-            "https://api.openai.com/v1/images/generations",
-            {"model": "gpt-image-1", "prompt": prompt, "n": 1, "size": img_size},
-            timeout=120,
-            headers={"Authorization": f"Bearer {openai_key}"},
-        )
-        b64 = resp["data"][0].get("b64_json")
-        if b64:
-            fname = f"cloud_openai_{int(time.time())}.png"
-            (output_dir / fname).write_bytes(base64.b64decode(b64))
-            return {"images": [f"/outputs/images/{fname}"], "seed": 0, "provider": "OpenAI (gpt-image-1)"}
-
-    if gemini_key and pref in ("auto", "gemini"):
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/imagen-3.0-generate-002:predict?key={gemini_key}"
-        resp = _http_post_json(
-            url,
-            {"instances": [{"prompt": prompt}], "parameters": {"sampleCount": 1}},
-            timeout=120,
-        )
-        preds = resp.get("predictions") or []
-        if preds and preds[0].get("bytesBase64Encoded"):
-            fname = f"cloud_imagen_{int(time.time())}.png"
-            (output_dir / fname).write_bytes(base64.b64decode(preds[0]["bytesBase64Encoded"]))
-            return {"images": [f"/outputs/images/{fname}"], "seed": 0, "provider": "Google Imagen 3"}
-
-    raise RuntimeError("No Cloud Image API key configured (add an OpenAI or Gemini API key in Settings or Setup Wizard).")

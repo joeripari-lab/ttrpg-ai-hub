@@ -29,22 +29,27 @@ JOURNAL_P3_PORTRAIT_RECT = fitz.Rect(54.0, 38.0, 373.5, 504.5)
 SHEET_P1_PORTRAIT_RECT = fitz.Rect(635.1, 79.5, 772.7, 194.3)
 
 DEFAULT_RULES_CONFIG: Dict[str, Any] = {
+    "rules_version": 2,
+    # Core Rulebook Table 2 (p57) / Table 20 (p110), based on the Enhanced score.
     "stat_mod_brackets": [
-        {"min": 0, "max": 1, "mod": 0, "label": "0-1"},
-        {"min": 2, "max": 3, "mod": 1, "label": "2-3"},
-        {"min": 4, "max": 5, "mod": 2, "label": "4-5 (Rulebook confirmed)"},
-        {"min": 6, "max": 7, "mod": 3, "label": "6-7"},
-        {"min": 8, "max": 9, "mod": 4, "label": "8-9"},
-        {"min": 10, "max": 999, "mod": 5, "label": "10+"},
+        {"min": 0, "max": 0, "mod": 0, "label": "0"},
+        {"min": 1, "max": 2, "mod": 1, "label": "1-2"},
+        {"min": 3, "max": 5, "mod": 2, "label": "3-5"},
+        {"min": 6, "max": 9, "mod": 3, "label": "6-9"},
+        {"min": 10, "max": 19, "mod": 4, "label": "10-19"},
+        {"min": 20, "max": 49, "mod": 5, "label": "20-49"},
+        {"min": 50, "max": 99, "mod": 6, "label": "50-99"},
+        {"min": 100, "max": 149, "mod": 7, "label": "100-149"},
+        {"min": 150, "max": 199, "mod": 8, "label": "150-199"},
+        {"min": 200, "max": 299, "mod": 9, "label": "200-299"},
+        {"min": 300, "max": 999999, "mod": 10, "label": "300+"},
     ],
     "formulas": {
-        "max_hp_base": 10,
-        "max_hp_con_mult": 2,
-        "max_mana_base": 5,
-        "max_mana_int_mult": 2,
-        "evade_base": 10,
-        "default_move": "30 ft",
-        "default_step": "5 ft",
+        # Health Bar: 10 slots, each worth the CON mod (p111). Mana = Enhanced INT score (p111).
+        # Evade = d20 + DEX mod + Evade Buffs (p110-111). Move 20 ft / Step 10 ft (p112).
+        "health_bar_slots": 10,
+        "default_move": "20 ft",
+        "default_step": "10 ft",
         "default_size": "Medium",
     },
 }
@@ -55,11 +60,16 @@ def load_rules_config() -> Dict[str, Any]:
         try:
             with open(RULES_CONFIG_PATH, "r", encoding="utf-8") as f:
                 data = json.load(f)
+            if _to_int(data.get("rules_version"), 0) < DEFAULT_RULES_CONFIG["rules_version"]:
+                # Older configs used guessed stat-mod brackets; replace them with the rulebook table.
+                save_rules_config(DEFAULT_RULES_CONFIG)
+                return json.loads(json.dumps(DEFAULT_RULES_CONFIG))
             merged = json.loads(json.dumps(DEFAULT_RULES_CONFIG))
             if isinstance(data.get("stat_mod_brackets"), list) and data["stat_mod_brackets"]:
                 merged["stat_mod_brackets"] = data["stat_mod_brackets"]
             if isinstance(data.get("formulas"), dict):
                 merged["formulas"].update(data["formulas"])
+            merged["rules_version"] = DEFAULT_RULES_CONFIG["rules_version"]
             return merged
         except Exception:
             pass
@@ -116,8 +126,8 @@ def default_character() -> Dict[str, Any]:
         "class_name": "None",
         "floor": "1",
         "size": "Medium",
-        "move": "30 ft",
-        "step": "5 ft",
+        "move": "20 ft",
+        "step": "10 ft",
         "ai_favor": "1",
         "portrait_path": "",
         "stats": {
@@ -128,16 +138,19 @@ def default_character() -> Dict[str, Any]:
             "CHA": {"unenhanced": 4, "enhanced": 4, "mod": 2},
         },
         "vitals": {
-            "hp_current": 14,
-            "hp_max": 14,
-            "mana_current": 9,
-            "mana_max": 9,
+            "hb_slots": 10,
+            "hb_value": 2,
+            "hb_lost": 0,
+            "hp_current": 20,
+            "hp_max": 20,
+            "mana_current": 4,
+            "mana_max": 4,
             "evade_buffs": 0,
-            "evade_total": 12,
+            "evade_total": 2,
             "armor": 0,
             "dr_buffs": 0,
             "dr_total": 0,
-            "popularity": 4,
+            "popularity": 0,
         },
         "external_buffs": ["", "", ""],
         "attacks": [
@@ -192,10 +205,10 @@ def calculate_character(raw: Dict[str, Any], rules_cfg: Optional[Dict[str, Any]]
 
     if not char["size"]:
         char["size"] = str(formulas.get("default_size", "Medium"))
-    if not char["move"]:
-        char["move"] = str(formulas.get("default_move", "30 ft"))
-    if not char["step"]:
-        char["step"] = str(formulas.get("default_step", "5 ft"))
+    # Older saves carried the app's previous guessed defaults (30 ft / 5 ft); the book says 20 / 10.
+    if char["move"].strip() in ("", "30 ft") and char["step"].strip() in ("", "5 ft"):
+        char["move"] = str(formulas.get("default_move", "20 ft"))
+        char["step"] = str(formulas.get("default_step", "10 ft"))
 
     # Stats
     raw_stats = raw.get("stats") or {}
@@ -209,10 +222,8 @@ def calculate_character(raw: Dict[str, Any], rules_cfg: Optional[Dict[str, Any]]
         char["stats"][sname] = {"unenhanced": unenh, "enhanced": enh, "mod": mod}
 
     str_mod = char["stats"]["STR"]["mod"]
-    int_mod = char["stats"]["INT"]["mod"]
     con_mod = char["stats"]["CON"]["mod"]
     dex_mod = char["stats"]["DEX"]["mod"]
-    cha_mod = char["stats"]["CHA"]["mod"]
 
     # Vitals & Secondary Stats
     raw_vitals = raw.get("vitals") or {}
@@ -220,18 +231,37 @@ def calculate_character(raw: Dict[str, Any], rules_cfg: Optional[Dict[str, Any]]
     armor = _to_int(raw_vitals.get("armor", 0), 0)
     dr_buffs = _to_int(raw_vitals.get("dr_buffs", 0), 0)
 
-    calc_hp_max = _to_int(formulas.get("max_hp_base", 10), 10) + con_mod * _to_int(formulas.get("max_hp_con_mult", 2), 2)
-    calc_mana_max = _to_int(formulas.get("max_mana_base", 5), 5) + int_mod * _to_int(formulas.get("max_mana_int_mult", 2), 2)
-    hp_max = _to_int(raw_vitals.get("hp_max"), calc_hp_max) if raw_vitals.get("hp_max") not in (None, "", 0) else calc_hp_max
-    hp_cur = _to_int(raw_vitals.get("hp_current"), hp_max) if raw_vitals.get("hp_current") not in (None, "", 0) else hp_max
-    mana_max = _to_int(raw_vitals.get("mana_max"), calc_mana_max) if raw_vitals.get("mana_max") not in (None, "", 0) else calc_mana_max
-    mana_cur = _to_int(raw_vitals.get("mana_current"), mana_max) if raw_vitals.get("mana_current") not in (None, "", 0) else mana_max
+    # Health Bar (p111): 10 slots, each worth the CON mod. Damage removes whole slots.
+    hb_slots = max(1, _to_int(formulas.get("health_bar_slots", 10), 10))
+    hb_value = con_mod
+    if "hb_lost" in raw_vitals:
+        hb_lost = _to_int(raw_vitals.get("hb_lost"), 0)
+    else:
+        # Older saves tracked HP; convert the damage taken into lost slots.
+        old_max = _to_int(raw_vitals.get("hp_max"), 0)
+        old_cur = _to_int(raw_vitals.get("hp_current"), old_max)
+        hb_lost = round((old_max - old_cur) / old_max * hb_slots) if old_max > 0 else 0
+    hb_lost = max(0, min(hb_slots, hb_lost))
+    hp_max = hb_value * hb_slots
+    hp_cur = hb_value * (hb_slots - hb_lost)
 
-    evade_total = _to_int(formulas.get("evade_base", 10), 10) + dex_mod + evade_buffs
+    # Mana (p111) = Enhanced Intelligence score.
+    mana_max = char["stats"]["INT"]["enhanced"]
+    mana_cur = _to_int(raw_vitals.get("mana_current"), mana_max) if raw_vitals.get("mana_current") not in (None, "") else mana_max
+    if raw_vitals.get("mana_full"):
+        mana_cur = mana_max  # was full before a stat change, so stay full
+    mana_cur = max(0, min(mana_max, mana_cur))
+
+    # Evade (p110-111) is a roll: d20 + DEX mod + Evade Buffs. evade_total is that bonus.
+    evade_total = dex_mod + evade_buffs
     dr_total = armor + dr_buffs
-    popularity = cha_mod * 2
+    # Popularity starts at none (p112) and is tracked by the player/GM.
+    popularity = _to_int(raw_vitals.get("popularity"), 0)
 
     char["vitals"] = {
+        "hb_slots": hb_slots,
+        "hb_value": hb_value,
+        "hb_lost": hb_lost,
         "hp_current": hp_cur,
         "hp_max": hp_max,
         "mana_current": mana_cur,
@@ -392,6 +422,22 @@ def _set_page_fields(page: fitz.Page, field_map: Dict[str, str]) -> int:
     return updated
 
 
+# Damage checkboxes over the 10 Health Bar slots on sheet page 1, in order from the 10% slot to 100%.
+HEALTH_BAR_CHECKBOXES = [
+    "Check Box6 2", "Check Box6 1", "Check Box6 1 1", "Check Box6 1 2", "Check Box6 1 3",
+    "Check Box6 1 4", "Check Box6 1 5", "Check Box6 1 6", "Check Box6 1 7", "Check Box6 1 8",
+]
+
+
+def _mark_health_bar(page: fitz.Page, hb_lost: int) -> None:
+    """Tick lost slots from the right (100%) leftwards, as the rulebook says to mark damage (p94)."""
+    lost = set(HEALTH_BAR_CHECKBOXES[len(HEALTH_BAR_CHECKBOXES) - max(0, min(10, hb_lost)):]) if hb_lost > 0 else set()
+    for w in page.widgets():
+        if w.field_name in HEALTH_BAR_CHECKBOXES:
+            w.field_value = w.on_state() if w.field_name in lost else "Off"
+            w.update()
+
+
 def _insert_portrait(page: fitz.Page, rect: fitz.Rect, portrait_path: str) -> bool:
     if not portrait_path or not os.path.exists(portrait_path):
         return False
@@ -432,8 +478,8 @@ def fill_character_sheet_pdf(char: Dict[str, Any], out_path: str) -> str:
         "Text Field 51": fmt_mod(st["CHA"]["mod"]),
         # Evade, Move, Step
         "Text Field 24": fmt_mod(st["DEX"]["mod"]),
-        "Text Field 25": str(vt.get("evade_buffs", 0)),
-        "Text Field 26": str(vt.get("evade_total", 10)),
+        "Text Field 25": fmt_mod(vt.get("evade_buffs", 0)),
+        "Text Field 26": fmt_mod(vt.get("evade_total", 0)),
         "Text Field 27": str(char.get("move", "")),
         "Text Field 28": str(char.get("step", "")),
         # DR, AI Favor, Size
@@ -445,7 +491,7 @@ def fill_character_sheet_pdf(char: Dict[str, Any], out_path: str) -> str:
         # Mana & HP summary
         "Text Field 38": str(vt.get("mana_max", 0)),
         "Text Field 37": str(vt.get("mana_current", 0)),
-        "Text Field 39": f"HP: {vt.get('hp_current', 0)}/{vt.get('hp_max', 0)}",
+        "Text Field 39": "",
         # External Buffs
         "Text Field 40": ext[0] if len(ext) > 0 else "",
         "Text Field 41": ext[1] if len(ext) > 1 else "",
@@ -470,7 +516,11 @@ def fill_character_sheet_pdf(char: Dict[str, Any], out_path: str) -> str:
             p1_fields[cols[4]] = atk.get("damage_stat_mod", "")
             p1_fields[cols[5]] = atk.get("effects", "")
 
+    # Health Bar: each of the 10 slot boxes holds the CON mod (p111)
+    for pct in range(10, 101, 10):
+        p1_fields[str(pct)] = str(vt.get("hb_value", st["CON"]["mod"]))
     _set_page_fields(doc[0], p1_fields)
+    _mark_health_bar(doc[0], _to_int(vt.get("hb_lost"), 0))
     if char.get("portrait_path") and os.path.exists(char["portrait_path"]):
         for w in doc[0].widgets():
             if w.field_name == "Image7_af_image":
@@ -532,8 +582,8 @@ def fill_character_journal_pdf(char: Dict[str, Any], out_path: str) -> str:
         "Text Field 82": str(char.get("crawler_number", "")),
         "Text Field 84": char.get("class_name", ""),
         "Dex Mod": fmt_mod(st["DEX"]["mod"]),
-        "Buffs-01": str(vt.get("evade_buffs", 0)),
-        "Evade Total": str(vt.get("evade_total", 10)),
+        "Buffs-01": fmt_mod(vt.get("evade_buffs", 0)),
+        "Evade Total": fmt_mod(vt.get("evade_total", 0)),
         "Move": str(char.get("move", "")),
         "Step": str(char.get("step", "")),
         "Armor": str(vt.get("armor", 0)),
@@ -634,11 +684,13 @@ def build_dcc_agent_system_prompt(current_char: Optional[Dict[str, Any]] = None)
             rules_text = f.read()
     cfg = load_rules_config()
     cur_json = json.dumps(current_char, indent=2) if current_char else "{}"
-    return f"""You are the Session 0 Dungeon Crawler World (DCC) Character Creation Assistant.
+    return f"""You are the Session 0 Character Creation Assistant for the Dungeon Crawler Carl Roleplaying Game (DCC).
 Follow the character creation rules below strictly, and ALWAYS include a valid JSON block at the end of your reply wrapped in ```dcc_json ... ``` so the Hub UI can automatically populate the Character Sheet & Character Journal PDFs.
 
 Active Stat Mod Brackets: {json.dumps(cfg.get("stat_mod_brackets"))}
 Active Vital Formulas: {json.dumps(cfg.get("formulas"))}
+Derived values the app calculates for you (do not invent HP): Health Bar = 10 slots each worth the CON mod;
+Mana = Enhanced INT score; Evade bonus = DEX mod + Evade Buffs; Move 20 ft; Step 10 ft.
 Current Loaded Character (update/merge with user requests if applicable): {cur_json}
 
 Required ```dcc_json``` schema:
@@ -651,8 +703,8 @@ Required ```dcc_json``` schema:
   "class_name": "None",
   "floor": "1",
   "size": "Medium",
-  "move": "30 ft",
-  "step": "5 ft",
+  "move": "20 ft",
+  "step": "10 ft",
   "ai_favor": "1",
   "stats": {{
     "STR": {{"unenhanced": 5, "enhanced": 5}},
@@ -661,7 +713,7 @@ Required ```dcc_json``` schema:
     "DEX": {{"unenhanced": 4, "enhanced": 4}},
     "CHA": {{"unenhanced": 3, "enhanced": 3}}
   }},
-  "vitals": {{"evade_buffs": 0, "armor": 0, "dr_buffs": 0}},
+  "vitals": {{"evade_buffs": 0, "armor": 0, "dr_buffs": 0, "hb_lost": 0, "popularity": 0}},
   "external_buffs": ["", "", ""],
   "attacks": [
     {{"name": "Hand-to-Hand (Unarmed 1)", "rank": 3, "stat": "STR", "damage_dice": "1d4", "effects": "Evade | AI Favor: 0"}},
