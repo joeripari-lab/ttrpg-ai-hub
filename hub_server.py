@@ -1646,7 +1646,7 @@ INDEX_HTML = r"""<!DOCTYPE html>
     <div class="card" style="margin-top:14px; border-color:#38bdf8;">
       <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
         <h3 style="margin:0; color:#7dd3fc;">🔄 App Updates (GitHub)</h3>
-        <span class="badge" id="app-version-badge">v1.0.1</span>
+        <span class="badge" id="app-version-badge">v1.1.0</span>
       </div>
       <p style="font-size:12px; color:var(--muted); margin:6px 0 10px 0;">
         Check <code>joeripari-lab/ttrpg-ai-hub</code> for new releases and install updates in-place without manually re-downloading or losing your saved characters, rules, or settings.
