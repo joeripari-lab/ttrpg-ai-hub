@@ -12,7 +12,10 @@ def _wait_for_server(url: str) -> None:
     status_url = f"{url}/api/status"
     for _ in range(50):
         try:
-            urllib.request.urlopen(status_url, timeout=1.0)
+            req = urllib.request.Request(
+                status_url, headers={hub_server.TOKEN_HEADER: hub_server.SESSION_TOKEN}
+            )
+            urllib.request.urlopen(req, timeout=1.0)
             return
         except Exception:
             time.sleep(0.25)

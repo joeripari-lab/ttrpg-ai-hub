@@ -21,6 +21,8 @@ import urllib.error
 import subprocess
 import threading
 import mimetypes
+import secrets
+import hmac
 from pathlib import Path
 from datetime import datetime
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
@@ -54,6 +56,18 @@ OUTPUT_IMAGES_DIR = BASE_DIR / "outputs" / "images"
 STUDIO_SKILLS_DIR = BASE_DIR / "studio_skills"
 CONFIG_PATH = BASE_DIR / "config.json"
 LEARNED_MEMORY_PATH = BASE_DIR / "learned_memory.json"
+
+# ----------------------------------------------------------------------------
+# LOCAL API PROTECTION
+# A fresh random token is generated each launch and embedded in the page we
+# serve. Every /api/ request must echo it back in the X-Hub-Token header.
+# Other websites can't read our page (same-origin policy) and can't send a
+# custom header cross-origin without a CORS preflight (which we never approve),
+# so this blocks drive-by requests (CSRF). The Host check blocks DNS rebinding.
+# ----------------------------------------------------------------------------
+SESSION_TOKEN = secrets.token_urlsafe(32)
+TOKEN_HEADER = "X-Hub-Token"
+ALLOWED_HOSTNAMES = {"127.0.0.1", "localhost"}
 
 for d in [BASE_DIR, OUTPUT_IMAGES_DIR, STUDIO_SKILLS_DIR]:
     d.mkdir(parents=True, exist_ok=True)
@@ -3462,8 +3476,24 @@ function switchTab(name, btn) {
   btn.classList.add('active');
 }
 
+const HUB_TOKEN = '__HUB_SESSION_TOKEN__';
+
+function escapeHtml(v) {
+  return String(v ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+// For values placed inside inline onclick="fn(...)" handlers: a JSON string literal, HTML-escaped.
+function jsArg(v) {
+  return escapeHtml(JSON.stringify(String(v ?? '')));
+}
+
 async function api(path, method='GET', body=null) {
-  const opts = { method, headers: {'Content-Type': 'application/json'} };
+  const opts = { method, headers: {'Content-Type': 'application/json', 'X-Hub-Token': HUB_TOKEN} };
   if (body) opts.body = JSON.stringify(body);
   const res = await fetch(path, opts);
   return await res.json();
@@ -3761,7 +3791,7 @@ function onSelectStudioSkill() {
     document.getElementById('gen-neg').value = sk.negative_prompt;
   }
   descEl.innerHTML = `
-    <span style="color:var(--green); font-weight:600;">Active Skill: ${sk.name}</span> — ${sk.description || ''}<br>
+    <span style="color:var(--green); font-weight:600;">Active Skill: ${escapeHtml(sk.name)}</span> — ${escapeHtml(sk.description || '')}<br>
     <span style="color:#c4b5fd;">Auto-Tags:</span> <code>${[sk.prompt_prefix, sk.prompt_suffix].filter(Boolean).join(' ... ')}</code>
   `;
 }
@@ -4715,7 +4745,7 @@ async function sendChat() {
       await loadStudioSkills(res.created_skill.id);
       skillBtnHtml = `
         <div style="margin-top:10px;">
-          <button class="btn amber" style="padding:7px 14px; font-size:12px;" onclick="useSkillInStudio('${res.created_skill.id}')">⚡ Activate & Open "${res.created_skill.name}" in Image Studio</button>
+          <button class="btn amber" style="padding:7px 14px; font-size:12px;" onclick="useSkillInStudio(${jsArg(res.created_skill.id)})">⚡ Activate & Open "${escapeHtml(res.created_skill.name)}" in Image Studio</button>
         </div>`;
     }
     if (res.learned_memory) {
@@ -4726,7 +4756,7 @@ async function sendChat() {
       await refreshDccList(res.dcc_character.id);
       skillBtnHtml += `
         <div style="margin-top:10px; display:flex; gap:8px; flex-wrap:wrap;">
-          <button class="btn" style="padding:7px 14px; font-size:12px; background:#10b981; color:#042f2e; font-weight:700;" onclick="switchTab('dcc', document.getElementById('nav-btn-dcc'))">🎲 Open "${res.dcc_character.name || 'Crawler'}" in DCC Sheet &amp; Journal</button>
+          <button class="btn" style="padding:7px 14px; font-size:12px; background:#10b981; color:#042f2e; font-weight:700;" onclick="switchTab('dcc', document.getElementById('nav-btn-dcc'))">🎲 Open "${escapeHtml(res.dcc_character.name || 'Crawler')}" in DCC Sheet &amp; Journal</button>
         </div>`;
     }
     if (res.sw5e_character || res.sw5e_ship) {
@@ -4739,7 +4769,7 @@ async function sendChat() {
         </div>`;
     }
     if (res.dm_citations && res.dm_citations.length) {
-      const cites = res.dm_citations.map(c => `<span class="badge" style="font-size:10px; padding:2px 7px;">📖 ${c.book} (p. ${c.page})</span>`).join(' ');
+      const cites = res.dm_citations.map(c => `<span class="badge" style="font-size:10px; padding:2px 7px;">📖 ${escapeHtml(c.book)} (p. ${escapeHtml(c.page)})</span>`).join(' ');
       skillBtnHtml += `<div style="margin-top:10px; display:flex; gap:6px; flex-wrap:wrap; align-items:center;">${cites}</div>`;
     }
     if (res.dnd5e_character) {
@@ -4747,12 +4777,12 @@ async function sendChat() {
       await refreshDnd5eList(res.dnd5e_character.id);
       skillBtnHtml += `
         <div style="margin-top:10px; display:flex; gap:8px; flex-wrap:wrap;">
-          <button class="btn" style="padding:7px 14px; font-size:12px; background:#ef4444; color:#fff; font-weight:700;" onclick="switchTab('dnd5e', document.getElementById('nav-btn-dnd5e'))">🐉 Open "${res.dnd5e_character.name || 'Character'}" in D&amp;D 5e Sheet</button>
+          <button class="btn" style="padding:7px 14px; font-size:12px; background:#ef4444; color:#fff; font-weight:700;" onclick="switchTab('dnd5e', document.getElementById('nav-btn-dnd5e'))">🐉 Open "${escapeHtml(res.dnd5e_character.name || 'Character')}" in D&amp;D 5e Sheet</button>
         </div>`;
     }
     const waitEl = document.getElementById(waitingId);
     if (waitEl) {
-      waitEl.innerHTML = `${(res.reply || res.error || '').replace(/\n/g, '<br>')}${skillBtnHtml}${imgHtml}`;
+      waitEl.innerHTML = `${escapeHtml(res.reply || res.error || '').replace(/\n/g, '<br>')}${skillBtnHtml}${imgHtml}`;
     }
     box.scrollTop = box.scrollHeight;
     if (res.images && res.images.length) loadGallery();
@@ -5189,7 +5219,7 @@ async function exportDccPdfs(exportSheet, exportJournal) {
     export_journal: exportJournal
   });
   if (!res.ok) {
-    statusEl.innerHTML = `<span style="color:#fca5a5;">❌ Export failed: ${res.error || 'Unknown error'}</span>`;
+    statusEl.innerHTML = `<span style="color:#fca5a5;">❌ Export failed: ${escapeHtml(res.error || 'Unknown error')}</span>`;
     return;
   }
   applyDccCharacterToForm(res.character);
@@ -5581,7 +5611,7 @@ async function exportSw5ePdfs(exportChar, exportShip) {
   if (exportShip) payload.ship = getSw5eShipState();
   const res = await api('/api/sw5e/export-pdf', 'POST', payload);
   if (!res.ok) {
-    statusEl.innerHTML = `<span style="color:#fca5a5;">❌ Export failed: ${res.error || 'Unknown error'}</span>`;
+    statusEl.innerHTML = `<span style="color:#fca5a5;">❌ Export failed: ${escapeHtml(res.error || 'Unknown error')}</span>`;
     return;
   }
   if (res.character) applySw5eCharToForm(res.character);
@@ -5838,7 +5868,7 @@ async function exportDnd5ePdf() {
   stEl.innerHTML = '⏳ Exporting printable 3-page D&D 5e PDF...';
   const res = await api('/api/dnd5e/export-pdf', 'POST', { character: getDnd5eCharState() });
   if (!res.ok) {
-    stEl.innerHTML = `<span style="color:#fca5a5;">❌ Export failed: ${res.error || 'Unknown error'}</span>`;
+    stEl.innerHTML = `<span style="color:#fca5a5;">❌ Export failed: ${escapeHtml(res.error || 'Unknown error')}</span>`;
     return;
   }
   applyDnd5eCharToForm(res.character);
@@ -5951,9 +5981,9 @@ function renderCampaignWorkspace() {
     const hBox = document.createElement('div');
     hBox.style.cssText = `padding:8px; border-radius:8px; border:1px solid ${h.id === activeHubId ? '#f59e0b' : 'var(--border)'}; background:#0b0f19;`;
     hBox.innerHTML = `
-      <div style="display:flex; justify-content:space-between; align-items:center; cursor:pointer;" onclick="activeHubId='${h.id}'; renderCampaignWorkspace();">
-        <b style="font-size:12px; color:#fde68a;">F${h.floor_number}: ${h.name}</b>
-        <span style="font-size:10px; color:var(--muted);">⏱️ ${h.collapse_timer_hours}h</span>
+      <div style="display:flex; justify-content:space-between; align-items:center; cursor:pointer;" onclick="activeHubId=${jsArg(h.id)}; renderCampaignWorkspace();">
+        <b style="font-size:12px; color:#fde68a;">F${escapeHtml(h.floor_number)}: ${escapeHtml(h.name)}</b>
+        <span style="font-size:10px; color:var(--muted);">⏱️ ${escapeHtml(h.collapse_timer_hours)}h</span>
       </div>`;
     const nodes = campTree.nodes.filter(n => n.hub_id === h.id);
     nodes.forEach(n => {
@@ -5976,9 +6006,9 @@ function renderCampaignWorkspace() {
   if (node) {
     const f = hub ? hub.floor_number : 1;
     titleEl.textContent = `${node.name} (${node.node_type})`;
-    metaEl.innerHTML = `Floor <b>F=${f}</b> • Marker: <b>${node.minimap_marker}</b> • Stat DC: <code>${10+f}</code> • Unopposed DC: <code>${10+2*f}</code>`;
-    bodyEl.innerHTML = `<div>${(node.description_md || 'No description yet.').replace(/\n/g, '<br>')}</div>` +
-      (node.environmental_hazards ? `<div style="margin-top:6px; color:#fca5a5;"><b>Hazards:</b> ${node.environmental_hazards}</div>` : '');
+    metaEl.innerHTML = `Floor <b>F=${f}</b> • Marker: <b>${escapeHtml(node.minimap_marker)}</b> • Stat DC: <code>${10+f}</code> • Unopposed DC: <code>${10+2*f}</code>`;
+    bodyEl.innerHTML = `<div>${escapeHtml(node.description_md || 'No description yet.').replace(/\n/g, '<br>')}</div>` +
+      (node.environmental_hazards ? `<div style="margin-top:6px; color:#fca5a5;"><b>Hazards:</b> ${escapeHtml(node.environmental_hazards)}</div>` : '');
     actEl.style.display = 'flex';
   } else {
     titleEl.textContent = hub ? `${hub.name} (Floor ${hub.floor_number})` : 'Select or Create a Floor / Node';
@@ -5995,7 +6025,7 @@ function renderCampaignWorkspace() {
   if (popBeatSel) {
     const prevVal = popBeatSel.value;
     popBeatSel.innerHTML = '<option value="">📍 Persistent in Node (Shopkeeper / Resident)</option>' +
-      beats.map(b => `<option value="${b.id}">🎬 Beat: ${b.title}</option>`).join('');
+      beats.map(b => `<option value="${escapeHtml(b.id)}">🎬 Beat: ${escapeHtml(b.title)}</option>`).join('');
     if (beats.some(b => b.id === (activeBeatId || prevVal))) popBeatSel.value = activeBeatId || prevVal;
   }
   if (!beats.length) beatsEl.innerHTML = '<div style="font-size:12px; color:var(--muted);">No beats for this node yet.</div>';
@@ -6006,13 +6036,13 @@ function renderCampaignWorkspace() {
     div.onclick = (ev) => { if (ev.target.tagName !== 'SELECT') { activeBeatId = isSel ? '' : b.id; renderCampaignWorkspace(); } };
     div.innerHTML = `
       <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
-        <b style="font-size:12px; color:${isSel ? '#fde68a' : '#e5e7eb'};">${isSel ? '▶ ' : ''}[${b.beat_type}] ${b.title} <span style="color:#fde68a;">(${b.loot_reward_tier})</span></b>
-        <select style="width:auto; padding:2px 6px; font-size:11px;" onchange="updateCampBeatStatus('${b.id}', this.value)">
+        <b style="font-size:12px; color:${isSel ? '#fde68a' : '#e5e7eb'};">${isSel ? '▶ ' : ''}[${escapeHtml(b.beat_type)}] ${escapeHtml(b.title)} <span style="color:#fde68a;">(${escapeHtml(b.loot_reward_tier)})</span></b>
+        <select style="width:auto; padding:2px 6px; font-size:11px;" onchange="updateCampBeatStatus(${jsArg(b.id)}, this.value)">
           ${['Unplayed','Active','Completed','Skipped'].map(s => `<option ${b.status===s?'selected':''}>${s}</option>`).join('')}
         </select>
       </div>
-      ${b.ai_announcement_md ? `<div style="margin-top:6px; padding:6px 8px; background:#1e1b4b; border-left:3px solid #f59e0b; font-size:11px; color:#fde68a;">${b.ai_announcement_md}</div>` : ''}
-      ${b.gm_notes_md ? `<div style="margin-top:5px; font-size:11px; color:var(--muted);">${b.gm_notes_md}</div>` : ''}
+      ${b.ai_announcement_md ? `<div style="margin-top:6px; padding:6px 8px; background:#1e1b4b; border-left:3px solid #f59e0b; font-size:11px; color:#fde68a;">${escapeHtml(b.ai_announcement_md)}</div>` : ''}
+      ${b.gm_notes_md ? `<div style="margin-top:5px; font-size:11px; color:var(--muted);">${escapeHtml(b.gm_notes_md)}</div>` : ''}
     `;
     beatsEl.appendChild(div);
   });
@@ -6039,13 +6069,13 @@ function renderCampaignWorkspace() {
       const hpMax = sb.hp_max ?? 10;
       statsHtml = `
         <div style="font-size:11px; color:var(--muted); margin-top:2px;">
-          AC: <b style="color:#fff;">${sb.ac ?? 12}</b> • HP: <b style="color:#6ee7b7;">${hpCur}/${hpMax}</b> • ${sb.cr || ''}
+          AC: <b style="color:#fff;">${sb.ac ?? 12}</b> • HP: <b style="color:#6ee7b7;">${hpCur}/${hpMax}</b> • ${escapeHtml(sb.cr || '')}
         </div>
         <div style="display:flex; gap:4px; margin:5px 0;">
-          <button type="button" class="btn secondary" style="padding:2px 7px; font-size:10px; color:#fca5a5;" onclick="updateEntityLive('${e.id}', {hp_delta: -5})">-5</button>
-          <button type="button" class="btn secondary" style="padding:2px 7px; font-size:10px; color:#fca5a5;" onclick="updateEntityLive('${e.id}', {hp_delta: -1})">-1</button>
-          <button type="button" class="btn secondary" style="padding:2px 7px; font-size:10px; color:#6ee7b7;" onclick="updateEntityLive('${e.id}', {hp_delta: 1})">+1</button>
-          <button type="button" class="btn secondary" style="padding:2px 7px; font-size:10px; color:#6ee7b7;" onclick="updateEntityLive('${e.id}', {hp_delta: 5})">+5</button>
+          <button type="button" class="btn secondary" style="padding:2px 7px; font-size:10px; color:#fca5a5;" onclick="updateEntityLive(${jsArg(e.id)}, {hp_delta: -5})">-5</button>
+          <button type="button" class="btn secondary" style="padding:2px 7px; font-size:10px; color:#fca5a5;" onclick="updateEntityLive(${jsArg(e.id)}, {hp_delta: -1})">-1</button>
+          <button type="button" class="btn secondary" style="padding:2px 7px; font-size:10px; color:#6ee7b7;" onclick="updateEntityLive(${jsArg(e.id)}, {hp_delta: 1})">+1</button>
+          <button type="button" class="btn secondary" style="padding:2px 7px; font-size:10px; color:#6ee7b7;" onclick="updateEntityLive(${jsArg(e.id)}, {hp_delta: 5})">+5</button>
         </div>
         <div style="font-size:10px; color:var(--muted);">
           STR ${st.STR||10}(${md.STR>=0?'+':''}${md.STR||0}) DEX ${st.DEX||10}(${md.DEX>=0?'+':''}${md.DEX||0}) CON ${st.CON||10}(${md.CON>=0?'+':''}${md.CON||0}) INT ${st.INT||10}(${md.INT>=0?'+':''}${md.INT||0}) WIS ${st.WIS||10}(${md.WIS>=0?'+':''}${md.WIS||0}) CHA ${st.CHA||10}(${md.CHA>=0?'+':''}${md.CHA||0})
@@ -6058,7 +6088,7 @@ function renderCampaignWorkspace() {
         const isDmg = i >= (slots - dmg);
         const newDmg = slots - i;
         const toggleVal = isDmg ? (newDmg - 1) : newDmg;
-        hbHtml += `<div class="hb-slot ${isDmg ? 'damaged' : ''}" title="Click to set damaged slots: ${toggleVal}" onclick="setEntityHb('${e.id}', ${toggleVal})"></div>`;
+        hbHtml += `<div class="hb-slot ${isDmg ? 'damaged' : ''}" title="Click to set damaged slots: ${toggleVal}" onclick="setEntityHb(${jsArg(e.id)}, ${toggleVal})"></div>`;
       }
       statsHtml = `
         <div style="font-size:11px; color:var(--muted); margin-top:2px;">
@@ -6073,19 +6103,19 @@ function renderCampaignWorkspace() {
     card.style.cssText = 'padding:10px; background:#0b0f19; border:1px solid var(--border); border-radius:8px; font-size:12px;';
     card.innerHTML = `
       <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
-        <b style="color:#c4b5fd;">${e.name}</b>
-        <span style="font-size:10px; color:#6ee7b7;">${e.entity_category} • Lv.${e.level}</span>
+        <b style="color:#c4b5fd;">${escapeHtml(e.name)}</b>
+        <span style="font-size:10px; color:#6ee7b7;">${escapeHtml(e.entity_category)} • Lv.${escapeHtml(e.level)}</span>
       </div>
       ${statsHtml}
       <div class="row" style="gap:4px; margin-top:6px;">
-        <select style="font-size:11px; padding:3px;" onchange="updateEntityLive('${e.id}', {current_node_id: this.value})">
-          ${campTree.nodes.map(n => `<option value="${n.id}" ${n.id===e.current_node_id?'selected':''}>📍 ${n.name}</option>`).join('')}
+        <select style="font-size:11px; padding:3px;" onchange="updateEntityLive(${jsArg(e.id)}, {current_node_id: this.value})">
+          ${campTree.nodes.map(n => `<option value="${escapeHtml(n.id)}" ${n.id===e.current_node_id?'selected':''}>📍 ${escapeHtml(n.name)}</option>`).join('')}
         </select>
-        <select style="font-size:11px; padding:3px; max-width:115px;" onchange="updateEntityLive('${e.id}', {beat_id: this.value})" title="Bind to Beat or keep Persistent in Node">
+        <select style="font-size:11px; padding:3px; max-width:115px;" onchange="updateEntityLive(${jsArg(e.id)}, {beat_id: this.value})" title="Bind to Beat or keep Persistent in Node">
           <option value="">📍 Persistent</option>
-          ${campTree.beats.filter(b => b.node_id === e.current_node_id).map(b => `<option value="${b.id}" ${b.id===e.beat_id?'selected':''}>🎬 ${b.title}</option>`).join('')}
+          ${campTree.beats.filter(b => b.node_id === e.current_node_id).map(b => `<option value="${escapeHtml(b.id)}" ${b.id===e.beat_id?'selected':''}>🎬 ${escapeHtml(b.title)}</option>`).join('')}
         </select>
-        <select style="font-size:11px; padding:3px; max-width:85px;" onchange="updateEntityLive('${e.id}', {status: this.value})">
+        <select style="font-size:11px; padding:3px; max-width:85px;" onchange="updateEntityLive(${jsArg(e.id)}, {status: this.value})">
           ${['Alive','Hostile','Relocated','Dying','Dead'].map(s => `<option ${e.status===s?'selected':''}>${s}</option>`).join('')}
         </select>
       </div>
@@ -6292,23 +6322,23 @@ async function checkForAppUpdates() {
     let devBtn = res.has_git
       ? ` <button class="btn secondary" style="padding:4px 10px; font-size:11px; margin-left:8px;" onclick="gitPullAppUpdate()">🔄 Pull Latest (Dev Git)</button>`
       : '';
-    box.innerHTML = `<span style="color:var(--amber);">⚠️ ${res.error}</span>${devBtn}`;
+    box.innerHTML = `<span style="color:var(--amber);">⚠️ ${escapeHtml(res.error)}</span>${devBtn}`;
     return;
   }
   if (res.update_available) {
     let actionHtml = '';
     if (res.download_url) {
-      actionHtml = `<button class="btn" style="background:#10b981; color:#042f2e; font-weight:700; margin-top:8px;" onclick="applyAppUpdate()">⬇️ Download &amp; Install v${res.latest_version}</button>`;
+      actionHtml = `<button class="btn" style="background:#10b981; color:#042f2e; font-weight:700; margin-top:8px;" onclick="applyAppUpdate()">⬇️ Download &amp; Install v${escapeHtml(res.latest_version)}</button>`;
     } else {
-      actionHtml = `<div style="color:var(--amber); margin-top:6px;">Release found, but no installer .exe asset is attached. <a href="${res.html_url}" target="_blank" style="color:#7dd3fc;">Open Release</a></div>`;
+      actionHtml = `<div style="color:var(--amber); margin-top:6px;">Release found, but no installer .exe asset is attached. <a href="${escapeHtml(res.html_url)}" target="_blank" style="color:#7dd3fc;">Open Release</a></div>`;
     }
     if (res.has_git) {
       actionHtml += ` <button class="btn secondary" style="margin-top:8px; margin-left:6px;" onclick="gitPullAppUpdate()">🔄 Pull Latest (Dev Git)</button>`;
     }
     box.innerHTML = `
       <div style="padding:10px; background:#0b0f19; border:1px solid #10b981; border-radius:8px;">
-        <div style="color:#6ee7b7; font-weight:700;">✨ Update Available: v${res.latest_version} (Current: v${res.current_version})</div>
-        ${res.release_notes ? `<pre style="white-space:pre-wrap; font-size:11px; color:var(--muted); margin:6px 0 0 0;">${res.release_notes}</pre>` : ''}
+        <div style="color:#6ee7b7; font-weight:700;">✨ Update Available: v${escapeHtml(res.latest_version)} (Current: v${res.current_version})</div>
+        ${res.release_notes ? `<pre style="white-space:pre-wrap; font-size:11px; color:var(--muted); margin:6px 0 0 0;">${escapeHtml(res.release_notes)}</pre>` : ''}
         ${actionHtml}
       </div>`;
   } else {
@@ -6323,15 +6353,11 @@ async function applyAppUpdate() {
   if (!pendingUpdateInfo || !pendingUpdateInfo.download_url) return;
   const box = document.getElementById('update-status-box');
   box.innerHTML = '⏳ Downloading installer update from GitHub... Please wait, the app will restart automatically.';
-  const res = await api('/api/update/apply', 'POST', {
-    mode: 'release',
-    download_url: pendingUpdateInfo.download_url,
-    asset_name: pendingUpdateInfo.asset_name || 'TTRPG_AI_Hub_Setup.exe'
-  });
+  const res = await api('/api/update/apply', 'POST', { mode: 'release' });
   if (res.ok) {
-    box.innerHTML = `<span style="color:#6ee7b7;">✅ ${res.message}</span>`;
+    box.innerHTML = `<span style="color:#6ee7b7;">✅ ${escapeHtml(res.message)}</span>`;
   } else {
-    box.innerHTML = `<span style="color:var(--red);">❌ ${res.error || 'Update failed'}</span>`;
+    box.innerHTML = `<span style="color:var(--red);">❌ ${escapeHtml(res.error || 'Update failed')}</span>`;
   }
 }
 
@@ -6340,9 +6366,9 @@ async function gitPullAppUpdate() {
   box.innerHTML = '⏳ Running git pull...';
   const res = await api('/api/update/apply', 'POST', { mode: 'git' });
   if (res.ok) {
-    box.innerHTML = `<span style="color:#6ee7b7;">✅ ${res.output}${res.updated ? ' — Restart app to load updated Python modules.' : ''}</span>`;
+    box.innerHTML = `<span style="color:#6ee7b7;">✅ ${escapeHtml(res.output)}${res.updated ? ' — Restart app to load updated Python modules.' : ''}</span>`;
   } else {
-    box.innerHTML = `<span style="color:var(--red);">❌ ${res.error}</span>`;
+    box.innerHTML = `<span style="color:var(--red);">❌ ${escapeHtml(res.error)}</span>`;
   }
 }
 
@@ -6367,6 +6393,28 @@ class AIHubHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(raw)
 
+    def _host_ok(self):
+        host = (self.headers.get("Host") or "").strip().lower()
+        if host.startswith("["):
+            hostname = host[1:].split("]", 1)[0]
+        else:
+            hostname = host.rsplit(":", 1)[0] if ":" in host else host
+        return hostname in ALLOWED_HOSTNAMES
+
+    def _origin_ok(self):
+        origin = (self.headers.get("Origin") or "").strip().lower()
+        if not origin:
+            return True
+        parsed = urllib.parse.urlparse(origin)
+        return parsed.scheme == "http" and (parsed.hostname or "") in ALLOWED_HOSTNAMES
+
+    def _token_ok(self):
+        supplied = self.headers.get(TOKEN_HEADER) or ""
+        return hmac.compare_digest(supplied.encode("utf-8"), SESSION_TOKEN.encode("utf-8"))
+
+    def _reject(self, code, msg):
+        self._send_json({"ok": False, "error": msg}, code=code)
+
     def _read_json(self):
         length = int(self.headers.get("Content-Length", "0"))
         if length <= 0:
@@ -6377,11 +6425,21 @@ class AIHubHandler(BaseHTTPRequestHandler):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
 
+        if not self._host_ok():
+            self._reject(403, "Forbidden host")
+            return
+        if path.startswith("/api/") and not (self._origin_ok() and self._token_ok()):
+            self._reject(403, "Missing or invalid session token")
+            return
+
         if path == "/" or path == "/index.html":
-            raw = INDEX_HTML.encode("utf-8")
+            raw = INDEX_HTML.replace("__HUB_SESSION_TOKEN__", SESSION_TOKEN).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
             self.end_headers()
             self.wfile.write(raw)
             return
@@ -6581,6 +6639,12 @@ class AIHubHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
+        if not self._host_ok():
+            self._reject(403, "Forbidden host")
+            return
+        if not (self._origin_ok() and self._token_ok()):
+            self._reject(403, "Missing or invalid session token")
+            return
         try:
             body = self._read_json()
 
@@ -6935,13 +6999,7 @@ class AIHubHandler(BaseHTTPRequestHandler):
                 if mode == "git":
                     self._send_json(updater.git_pull_update())
                 else:
-                    self._send_json(
-                        updater.download_and_apply_update(
-                            body.get("download_url", ""),
-                            body.get("asset_name", "TTRPG_AI_Hub_Setup.exe"),
-                            cfg.get("github_token", ""),
-                        )
-                    )
+                    self._send_json(updater.apply_latest_release_update(cfg.get("github_token", "")))
                 return
 
             if path == "/api/config":

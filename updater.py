@@ -4,6 +4,8 @@ In-app updater for TTRPG AI Hub.
   downloads it to %TEMP%, launches silent Inno Setup upgrade, and exits cleanly.
 - Source (dev) mode: also supports checking/pulling the current git branch.
 """
+import hashlib
+import hmac
 import json
 import os
 import re
@@ -12,12 +14,15 @@ import sys
 import tempfile
 import threading
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
 APP_VERSION = "1.0.0"
 GITHUB_REPO = "joeripari-lab/ttrpg-ai-hub"
 INSTALLER_ASSET_PREFIX = "TTRPG_AI_Hub_Setup"
+# Installer downloads must start on one of these hosts (GitHub then redirects to its asset CDN).
+ALLOWED_DOWNLOAD_HOSTS = {"github.com", "api.github.com"}
 
 
 def _parse_version(ver: str) -> tuple[int, ...]:
@@ -25,14 +30,19 @@ def _parse_version(ver: str) -> tuple[int, ...]:
     return tuple(int(n) for n in nums) if nums else (0,)
 
 
-def _github_headers(token: str = "", accept: str = "application/vnd.github+json") -> dict[str, str]:
-    headers = {
+def _github_headers(accept: str = "application/vnd.github+json") -> dict[str, str]:
+    return {
         "Accept": accept,
         "User-Agent": f"TTRPG-AI-Hub/{APP_VERSION}",
     }
+
+
+def _github_request(url: str, token: str = "", accept: str = "application/vnd.github+json") -> urllib.request.Request:
+    req = urllib.request.Request(url, headers=_github_headers(accept=accept))
     if token.strip():
-        headers["Authorization"] = f"Bearer {token.strip()}"
-    return headers
+        # Unredirected: never forward the GitHub token to the asset CDN after a redirect.
+        req.add_unredirected_header("Authorization", f"Bearer {token.strip()}")
+    return req
 
 
 def check_for_updates(github_token: str = "") -> dict:
@@ -52,12 +62,13 @@ def check_for_updates(github_token: str = "") -> dict:
         "release_notes": "",
         "download_url": "",
         "asset_name": "",
+        "asset_sha256": "",
         "html_url": f"https://github.com/{GITHUB_REPO}/releases",
         "error": "",
     }
 
     api_url = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
-    req = urllib.request.Request(api_url, headers=_github_headers(github_token))
+    req = _github_request(api_url, github_token)
     try:
         with urllib.request.urlopen(req, timeout=12) as resp:
             data = json.loads(resp.read().decode("utf-8"))
@@ -101,6 +112,9 @@ def check_for_updates(github_token: str = "") -> dict:
         result["download_url"] = (
             chosen.get("url") if github_token.strip() else chosen.get("browser_download_url")
         ) or chosen.get("browser_download_url") or ""
+        digest = (chosen.get("digest") or "").strip().lower()
+        if digest.startswith("sha256:"):
+            result["asset_sha256"] = digest.split(":", 1)[1]
 
     if _parse_version(latest) > _parse_version(APP_VERSION):
         result["update_available"] = True
@@ -108,9 +122,39 @@ def check_for_updates(github_token: str = "") -> dict:
     return result
 
 
-def download_and_apply_update(download_url: str, asset_name: str = "TTRPG_AI_Hub_Setup.exe", github_token: str = "") -> dict:
+def apply_latest_release_update(github_token: str = "") -> dict:
+    """Look up the latest release ourselves and install it. Never trusts a URL from the UI."""
+    info = check_for_updates(github_token)
+    if info.get("error"):
+        return {"ok": False, "error": info["error"]}
+    if not info.get("update_available"):
+        return {"ok": False, "error": f"Already up to date (v{APP_VERSION})."}
+    return download_and_apply_update(
+        info.get("download_url", ""),
+        info.get("asset_name") or "TTRPG_AI_Hub_Setup.exe",
+        github_token,
+        info.get("asset_sha256", ""),
+    )
+
+
+def download_and_apply_update(
+    download_url: str,
+    asset_name: str = "TTRPG_AI_Hub_Setup.exe",
+    github_token: str = "",
+    expected_sha256: str = "",
+) -> dict:
     if not download_url:
         return {"ok": False, "error": "No installer download URL found in the latest release."}
+
+    parsed = urllib.parse.urlparse(download_url)
+    if parsed.scheme != "https" or (parsed.hostname or "").lower() not in ALLOWED_DOWNLOAD_HOSTS:
+        return {"ok": False, "error": "Refusing to download an update from a non-GitHub URL."}
+    if not re.fullmatch(r"[0-9a-f]{64}", expected_sha256 or ""):
+        return {
+            "ok": False,
+            "error": "The release asset has no SHA-256 digest from GitHub, so it can't be verified. "
+                     "Download the installer manually from the Releases page.",
+        }
 
     safe_name = os.path.basename(asset_name) or "TTRPG_AI_Hub_Setup.exe"
     if not safe_name.lower().endswith(".exe"):
@@ -121,16 +165,22 @@ def download_and_apply_update(download_url: str, asset_name: str = "TTRPG_AI_Hub
     dest = upd_dir / safe_name
 
     accept = "application/octet-stream" if "api.github.com" in download_url else "*/*"
-    req = urllib.request.Request(download_url, headers=_github_headers(github_token, accept=accept))
+    req = _github_request(download_url, github_token, accept=accept)
+    hasher = hashlib.sha256()
     try:
         with urllib.request.urlopen(req, timeout=180) as resp, open(dest, "wb") as f:
             while True:
                 chunk = resp.read(1024 * 256)
                 if not chunk:
                     break
+                hasher.update(chunk)
                 f.write(chunk)
     except Exception as e:
         return {"ok": False, "error": f"Failed to download update: {e}"}
+
+    if not hmac.compare_digest(hasher.hexdigest(), expected_sha256):
+        dest.unlink(missing_ok=True)
+        return {"ok": False, "error": "Downloaded installer failed SHA-256 verification and was deleted."}
 
     if not dest.exists() or dest.stat().st_size < 100_000:
         return {"ok": False, "error": "Downloaded installer file is invalid or incomplete."}
