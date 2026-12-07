@@ -210,11 +210,17 @@ def calculate_character(raw: Dict[str, Any], rules_cfg: Optional[Dict[str, Any]]
         char["move"] = str(formulas.get("default_move", "20 ft"))
         char["step"] = str(formulas.get("default_step", "10 ft"))
 
-    # Stats
-    raw_stats = raw.get("stats") or {}
+    # Stats (accept either {"unenhanced": 5, "enhanced": 5} or plain int 5, and case-insensitive keys)
+    raw_stats_in = raw.get("stats") if isinstance(raw.get("stats"), dict) else {}
+    raw_stats = {str(k).upper(): v for k, v in raw_stats_in.items()}
     for sname in ["STR", "INT", "CON", "DEX", "CHA"]:
-        st = raw_stats.get(sname) or {}
-        unenh = _to_int(st.get("unenhanced", st.get("base", 4)), 4)
+        st = raw_stats.get(sname)
+        if isinstance(st, (int, float, str)):
+            v = _to_int(st, 4)
+            st = {"unenhanced": v, "enhanced": v}
+        elif not isinstance(st, dict):
+            st = {}
+        unenh = _to_int(st.get("unenhanced", st.get("base", st.get("score", 4))), 4)
         enh = _to_int(st.get("enhanced", unenh), unenh)
         if enh == 0 and unenh > 0:
             enh = unenh
@@ -226,7 +232,7 @@ def calculate_character(raw: Dict[str, Any], rules_cfg: Optional[Dict[str, Any]]
     dex_mod = char["stats"]["DEX"]["mod"]
 
     # Vitals & Secondary Stats
-    raw_vitals = raw.get("vitals") or {}
+    raw_vitals = raw.get("vitals") if isinstance(raw.get("vitals"), dict) else {}
     evade_buffs = _to_int(raw_vitals.get("evade_buffs", 0), 0)
     armor = _to_int(raw_vitals.get("armor", 0), 0)
     dr_buffs = _to_int(raw_vitals.get("dr_buffs", 0), 0)
@@ -346,10 +352,15 @@ def calculate_character(raw: Dict[str, Any], rules_cfg: Optional[Dict[str, Any]]
     char["skills"] = skills
 
     # Gear
-    raw_gear = raw.get("gear") or {}
-    for gk in ["head", "torso", "arms", "hands", "legs", "feet", "accessories"]:
-        if gk in raw_gear and raw_gear[gk] is not None:
-            char["gear"][gk] = str(raw_gear[gk])
+    raw_gear = raw.get("gear")
+    if isinstance(raw_gear, dict):
+        for gk in ["head", "torso", "arms", "hands", "legs", "feet", "accessories"]:
+            if gk in raw_gear and raw_gear[gk] is not None:
+                char["gear"][gk] = str(raw_gear[gk])
+    elif isinstance(raw_gear, list):
+        char["gear"]["accessories"] = ", ".join(str(x) for x in raw_gear if x)
+    elif isinstance(raw_gear, str):
+        char["gear"]["accessories"] = raw_gear
 
     return char
 
@@ -734,16 +745,53 @@ Rules Reference:
 """
 
 
-def parse_dcc_json_from_llm(text: str) -> Optional[Dict[str, Any]]:
+def _clean_json_str(raw: str) -> str:
+    return re.sub(r",\s*([}\]])", r"\1", raw.strip())
+
+
+def parse_dcc_characters_from_llm(text: str) -> List[Dict[str, Any]]:
+    """Extract one or more DCC character dicts from ```dcc_json```, ```json```, or raw JSON blocks."""
     if not text:
-        return None
-    for pat in [r"```dcc_json\s*([\s\S]*?)```", r"```json\s*([\s\S]*?)```"]:
-        m = re.search(pat, text, re.IGNORECASE)
-        if m:
+        return []
+    found: List[Dict[str, Any]] = []
+    patterns = [
+        r"```dcc_json\s*([\s\S]*?)```",
+        r"```json\s*([\s\S]*?)```",
+        r"```\s*([\[{][\s\S]*?[\]}])\s*```",
+    ]
+    for pat in patterns:
+        for m in re.finditer(pat, text, re.IGNORECASE):
             try:
-                obj = json.loads(m.group(1).strip())
+                obj = json.loads(_clean_json_str(m.group(1)))
                 if isinstance(obj, dict):
-                    return obj
+                    if isinstance(obj.get("characters"), list):
+                        found.extend([c for c in obj["characters"] if isinstance(c, dict)])
+                    elif any(k in obj for k in ("name", "stats", "race", "class_name")):
+                        found.append(obj)
+                elif isinstance(obj, list):
+                    found.extend([c for c in obj if isinstance(c, dict)])
             except Exception:
                 continue
-    return None
+        if found:
+            return found
+
+    # Fallback: raw JSON object/array without code fences
+    for pat in [r"(\[[\s\S]*\])", r"(\{[\s\S]*\})"]:
+        m = re.search(pat, text)
+        if m:
+            try:
+                obj = json.loads(_clean_json_str(m.group(1)))
+                if isinstance(obj, dict) and isinstance(obj.get("characters"), list):
+                    return [c for c in obj["characters"] if isinstance(c, dict)]
+                if isinstance(obj, dict) and any(k in obj for k in ("name", "stats", "race", "class_name")):
+                    return [obj]
+                if isinstance(obj, list):
+                    return [c for c in obj if isinstance(c, dict)]
+            except Exception:
+                continue
+    return []
+
+
+def parse_dcc_json_from_llm(text: str) -> Optional[Dict[str, Any]]:
+    chars = parse_dcc_characters_from_llm(text)
+    return chars[0] if chars else None

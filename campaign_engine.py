@@ -97,6 +97,18 @@ def _get_conn() -> sqlite3.Connection:
             markdown_path TEXT DEFAULT '',
             updated_at TEXT NOT NULL
         );
+
+        CREATE TABLE IF NOT EXISTS floor_layouts (
+            id TEXT PRIMARY KEY,
+            hub_id TEXT DEFAULT '',
+            campaign_system TEXT NOT NULL DEFAULT 'dcc',
+            name TEXT NOT NULL,
+            seed INTEGER NOT NULL DEFAULT 0,
+            inventory_json TEXT NOT NULL DEFAULT '{}',
+            placements_json TEXT NOT NULL DEFAULT '[]',
+            validation_json TEXT NOT NULL DEFAULT '{}',
+            updated_at TEXT NOT NULL
+        );
         """
     )
     conn.commit()
@@ -782,3 +794,160 @@ def build_campaign_context_for_chat(query: str, limit: int = 6, system: str = ""
         return "\n".join(lines)
     finally:
         conn.close()
+
+
+# ============================================================================
+# FLOOR TILE LAYOUT PERSISTENCE
+# ============================================================================
+def list_floor_layouts(system: str = "") -> List[Dict[str, Any]]:
+    conn = _get_conn()
+    try:
+        if system:
+            rows = conn.execute(
+                "SELECT * FROM floor_layouts WHERE campaign_system=? ORDER BY updated_at DESC",
+                (system,),
+            ).fetchall()
+        else:
+            rows = conn.execute("SELECT * FROM floor_layouts ORDER BY updated_at DESC").fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            for src, dst, default in [
+                ("inventory_json", "inventory", {}),
+                ("placements_json", "placements", []),
+                ("validation_json", "validation", {}),
+            ]:
+                try:
+                    d[dst] = json.loads(d.get(src) or json.dumps(default))
+                except Exception:
+                    d[dst] = default
+            out.append(d)
+        return out
+    finally:
+        conn.close()
+
+
+def save_floor_layout(data: Dict[str, Any], build_sheet_md: str = "") -> Dict[str, Any]:
+    lid = data.get("id") or _slugify(data.get("name", ""), "floor")
+    now = _now()
+    conn = _get_conn()
+    try:
+        conn.execute(
+            """
+            INSERT INTO floor_layouts (
+                id, hub_id, campaign_system, name, seed, inventory_json, placements_json, validation_json, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                hub_id=excluded.hub_id,
+                campaign_system=excluded.campaign_system,
+                name=excluded.name,
+                seed=excluded.seed,
+                inventory_json=excluded.inventory_json,
+                placements_json=excluded.placements_json,
+                validation_json=excluded.validation_json,
+                updated_at=excluded.updated_at
+            """,
+            (
+                lid,
+                data.get("hub_id") or "",
+                data.get("campaign_system") or "dcc",
+                data.get("name") or "Untitled Floor",
+                int(data.get("seed") or 0),
+                json.dumps(data.get("inventory") or {}),
+                json.dumps(data.get("placements") or []),
+                json.dumps(data.get("validation") or {}),
+                now,
+            ),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    md_path = ""
+    if build_sheet_md:
+        out_p = VAULT_FLOORS_DIR / f"{lid}_build_sheet.md"
+        out_p.write_text(build_sheet_md, encoding="utf-8")
+        md_path = str(out_p)
+    return {"id": lid, "updated_at": now, "build_sheet_path": md_path}
+
+
+def delete_floor_layout(layout_id: str) -> bool:
+    conn = _get_conn()
+    try:
+        cur = conn.execute("DELETE FROM floor_layouts WHERE id=?", (layout_id,))
+        conn.commit()
+        p = VAULT_FLOORS_DIR / f"{layout_id}_build_sheet.md"
+        if p.exists():
+            p.unlink(missing_ok=True)
+        return cur.rowcount > 0
+    finally:
+        conn.close()
+
+
+def clear_campaign_data(system: str = "dcc", scope: str = "current", clear_source_docs: bool = False) -> Dict[str, Any]:
+    """Clear campaign hubs, nodes, beats, entities, floor layouts, and party roster for one or all systems."""
+    conn = _get_conn()
+    removed = {"hubs": 0, "nodes": 0, "beats": 0, "entities": 0, "floors": 0, "party": 0}
+    try:
+        if scope == "all":
+            hub_ids = [r[0] for r in conn.execute("SELECT id FROM macro_hubs").fetchall()]
+            ent_ids = [r[0] for r in conn.execute("SELECT id FROM entities").fetchall()]
+            floor_ids = [r[0] for r in conn.execute("SELECT id FROM floor_layouts").fetchall()]
+            removed["entities"] = conn.execute("DELETE FROM entities").rowcount
+            removed["beats"] = conn.execute("DELETE FROM session_beats").rowcount
+            removed["nodes"] = conn.execute("DELETE FROM micro_nodes").rowcount
+            removed["hubs"] = conn.execute("DELETE FROM macro_hubs").rowcount
+            removed["floors"] = conn.execute("DELETE FROM floor_layouts").rowcount
+            try:
+                removed["party"] = conn.execute("DELETE FROM party_members").rowcount
+            except Exception:
+                pass
+        else:
+            sys_key = system or "dcc"
+            hub_ids = [r[0] for r in conn.execute("SELECT id FROM macro_hubs WHERE campaign_system=?", (sys_key,)).fetchall()]
+            node_ids = []
+            if hub_ids:
+                qn = ",".join("?" for _ in hub_ids)
+                node_ids = [r[0] for r in conn.execute(f"SELECT id FROM micro_nodes WHERE hub_id IN ({qn})", hub_ids).fetchall()]
+            ent_ids = []
+            if node_ids:
+                qn = ",".join("?" for _ in node_ids)
+                ent_ids = [
+                    r[0]
+                    for r in conn.execute(
+                        f"SELECT id FROM entities WHERE current_node_id IN ({qn}) OR home_node_id IN ({qn})",
+                        node_ids + node_ids,
+                    ).fetchall()
+                ]
+                removed["entities"] = conn.execute(
+                    f"DELETE FROM entities WHERE current_node_id IN ({qn}) OR home_node_id IN ({qn})",
+                    node_ids + node_ids,
+                ).rowcount
+                removed["beats"] = conn.execute(f"DELETE FROM session_beats WHERE node_id IN ({qn})", node_ids).rowcount
+            floor_ids = [r[0] for r in conn.execute("SELECT id FROM floor_layouts WHERE campaign_system=?", (sys_key,)).fetchall()]
+            if hub_ids:
+                qh = ",".join("?" for _ in hub_ids)
+                removed["nodes"] = conn.execute(f"DELETE FROM micro_nodes WHERE hub_id IN ({qh})", hub_ids).rowcount
+            removed["hubs"] = conn.execute("DELETE FROM macro_hubs WHERE campaign_system=?", (sys_key,)).rowcount
+            removed["floors"] = conn.execute("DELETE FROM floor_layouts WHERE campaign_system=?", (sys_key,)).rowcount
+            try:
+                removed["party"] = conn.execute("DELETE FROM party_members WHERE campaign_system=?", (sys_key,)).rowcount
+            except Exception:
+                pass
+        conn.commit()
+    finally:
+        conn.close()
+
+    for hid in hub_ids:
+        (VAULT_FLOORS_DIR / f"{hid}.md").unlink(missing_ok=True)
+    for fid in floor_ids:
+        (VAULT_FLOORS_DIR / f"{fid}_build_sheet.md").unlink(missing_ok=True)
+    for eid in ent_ids:
+        (VAULT_NPCS_DIR / f"{eid}.md").unlink(missing_ok=True)
+    if scope == "all":
+        for p in VAULT_SESSIONS_DIR.glob("*.md"):
+            p.unlink(missing_ok=True)
+    if clear_source_docs:
+        for p in VAULT_SOURCE_DIR.glob("*.md"):
+            p.unlink(missing_ok=True)
+    return {"ok": True, "scope": scope, "system": system, "removed": removed}

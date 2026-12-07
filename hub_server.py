@@ -9,6 +9,7 @@ TTRPG AI Hub - DM Assistant, Character Sheets & Campaign Organizer
 """
 
 import os
+import re
 import json
 import base64
 import urllib.request
@@ -29,6 +30,7 @@ import rules_rag
 import campaign_dcc
 import campaign_rulesets
 import campaign_engine
+import floor_generator
 import party_tracker
 import tracker_ui
 import updater
@@ -341,6 +343,45 @@ def rulebook_context(sys_key, query, top_k=4):
     )
 
 
+def _looks_like_dcc_stat_block(text: str) -> bool:
+    """True if a reply contains a character stat block: at least 4 of the 5 DCC stats labelled with a number."""
+    if not text:
+        return False
+    found = {
+        m.group(1).upper()
+        for m in re.finditer(r"\b(STR|INT|CON|DEX|CHA)\b\W{0,4}\d{1,2}\b", text, re.IGNORECASE)
+    }
+    return len(found) >= 4
+
+
+def _detect_character_intent(msg_lower: str, default_system: str = "dnd5e") -> str:
+    """Return 'dcc', 'sw5e', or 'dnd5e' if natural-language chat asks to create/populate a character/ship."""
+    if not msg_lower or any(q in msg_lower for q in ("how do ", "how does ", "what are the rules", "explain ")):
+        return ""
+    has_action = bool(re.search(r"\b(create|make|build|generate|roll|draft|stat\s*up|populate|fill|design)\b", msg_lower))
+    # Ordinary GM prep that merely mentions the party ("create an encounter for the party",
+    # "roll initiative for the party") must stay in normal DM chat.
+    if re.search(
+        r"\b(encounters?|initiative|monsters?|npcs?|enem(?:y|ies)|bosse?s?|villains?|loot|treasure|maps?|floors?|"
+        r"dungeons?|quests?|plots?|sessions?|traps?|combat|fights?|rooms?|scenes?|hooks?|tables?)\b",
+        msg_lower.replace("dungeon crawler", "").replace("session 0", "").replace("session zero", ""),
+    ):
+        return ""
+    has_target = bool(re.search(
+        r"\b(characters?|crawlers?|heroes?|pcs?|sheets?|(?:new|starting|whole|full)\s+party|party\s+of|barbarians?|fighters?|wizards?|rogues?|clerics?|paladins?|rangers?|bards?|druids?|monks?|sorcerers?|warlocks?|jedi|sith|consulars?|guardians?|sentinels?|operatives?|berserkers?|engineers?|scholars?|scouts?|starships?|ships?)\b",
+        msg_lower,
+    ))
+    if not (has_action and has_target):
+        return ""
+    if any(k in msg_lower for k in ("sw5e", "star wars", "jedi", "sith", "consular", "guardian", "sentinel", "twi'lek", "wookiee", "droid", "blaster", "starship", "hyperdrive")):
+        return "sw5e"
+    if any(k in msg_lower for k in ("dcc", "dungeon crawler", "crawler", "bopca", "earth franchise", "health bar", "ai favor")):
+        return "dcc"
+    if any(k in msg_lower for k in ("dnd5e", "d&d", "dnd", "5e")):
+        return "dnd5e"
+    return default_system if default_system in ("dcc", "sw5e", "dnd5e") else "dnd5e"
+
+
 def handle_agent_chat(
     user_message,
     chat_history,
@@ -356,9 +397,12 @@ def handle_agent_chat(
 ):
     cfg = load_config()
     msg_lower = user_message.lower().strip()
+    inferred_char_sys = ""
+    if not (dcc_mode or sw5e_mode or dnd5e_mode or msg_lower.startswith(("/dcc", "/sw5e", "/dnd5e", "/dm"))):
+        inferred_char_sys = _detect_character_intent(msg_lower, dm_system)
 
     # DCC Session 0 Character Sheet Assistant
-    if dcc_mode or msg_lower.startswith("/dcc"):
+    if dcc_mode or msg_lower.startswith("/dcc") or inferred_char_sys == "dcc":
         clean_msg = user_message[4:].strip() if msg_lower.startswith("/dcc") else user_message
         if not clean_msg:
             clean_msg = "Help me create a new Dungeon Crawler Carl (DCC) character for Session 0."
@@ -368,19 +412,29 @@ def handle_agent_chat(
             messages.append({"role": h.get("role", "user"), "content": h.get("content", "")})
         messages.append({"role": "user", "content": clean_msg})
         reply = call_local_llm(messages)
-        parsed = dcc_engine.parse_dcc_json_from_llm(reply)
-        saved_char = None
-        if parsed:
-            if isinstance(dcc_character, dict):
+        parsed_list = dcc_engine.parse_dcc_characters_from_llm(reply)
+        if not parsed_list and _looks_like_dcc_stat_block(reply):
+            # Fallback: the model wrote a prose stat block without JSON; convert it so the Sheet & Journal populate.
+            # Only for replies that actually contain a stat block, so questions/rules answers never save junk characters.
+            extract_msgs = [
+                {"role": "system", "content": sys_prompt},
+                {"role": "user", "content": f"Convert the character(s) below into valid ```dcc_json``` (a single JSON object or a JSON array of objects if multiple characters). Output ONLY the ```dcc_json``` block:\n\n{reply}"},
+            ]
+            extract_reply = call_local_llm(extract_msgs)
+            parsed_list = dcc_engine.parse_dcc_characters_from_llm(extract_reply)
+        saved_chars = []
+        for parsed in parsed_list:
+            if len(parsed_list) == 1 and isinstance(dcc_character, dict):
                 if dcc_character.get("id") and not parsed.get("id"):
                     parsed["id"] = dcc_character["id"]
                 if dcc_character.get("portrait_path") and not parsed.get("portrait_path"):
                     parsed["portrait_path"] = dcc_character["portrait_path"]
-            saved_char = dcc_engine.save_character(parsed)
-        return {"reply": reply, "images": [], "dcc_character": saved_char}
+            saved_chars.append(dcc_engine.save_character(parsed))
+        saved_char = saved_chars[-1] if saved_chars else None
+        return {"reply": reply, "images": [], "dcc_character": saved_char, "dcc_characters": saved_chars}
 
     # SW5e Session 0 Character & Starship Assistant
-    if sw5e_mode or msg_lower.startswith("/sw5e"):
+    if sw5e_mode or msg_lower.startswith("/sw5e") or inferred_char_sys == "sw5e":
         clean_msg = user_message[5:].strip() if msg_lower.startswith("/sw5e") else user_message
         if not clean_msg:
             clean_msg = "Help me create a Star Wars 5e (SW5e) character and their starship for Session 0."
@@ -407,7 +461,7 @@ def handle_agent_chat(
         return {"reply": reply, "images": [], "sw5e_character": saved_char, "sw5e_ship": saved_ship}
 
     # D&D 5e Session 0 Character Sheet Assistant
-    if dnd5e_mode or msg_lower.startswith("/dnd5e"):
+    if dnd5e_mode or msg_lower.startswith("/dnd5e") or inferred_char_sys == "dnd5e":
         clean_msg = user_message[6:].strip() if msg_lower.startswith("/dnd5e") else user_message
         if not clean_msg:
             clean_msg = "Help me create a Level 1 D&D 5e character for Session 0."
@@ -1325,6 +1379,7 @@ INDEX_HTML = r"""<!DOCTYPE html>
           <input type="file" id="camp-md-file" accept=".md,.txt" onchange="uploadCampaignMarkdown()" style="width:auto; padding:5px 8px; font-size:11px;">
           <button class="btn secondary" onclick="scanVaultSourceDocs()" title="Ingest all .md files in campaign_vault/source_docs">📂 Scan Vault</button>
           <button class="btn amber" onclick="exportSessionRunbookNow()">📘 Export Runbook</button>
+          <button class="btn secondary" style="border-color:var(--red); color:#fca5a5;" onclick="clearCampaignNow()" title="Clear hubs, nodes, beats, entities, and floor layouts to start fresh">🧹 Clear Campaign</button>
         </div>
       </div>
       <div id="camp-status" style="font-size:12px; color:#6ee7b7; margin-top:6px;"></div>
@@ -1452,6 +1507,72 @@ INDEX_HTML = r"""<!DOCTYPE html>
             </select>
           </div>
           <div id="camp-entities-list" style="display:flex; flex-direction:column; gap:10px; max-height:640px; overflow-y:auto;"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODULAR FLAT TILESET & FLOOR GENERATOR -->
+    <div class="card" style="margin-top:14px; border-color:#38bdf8;">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <div>
+          <h3 style="margin:0; color:#7dd3fc;">🧱 Modular Floor Tile Generator (1"×1" OpenLOCK)</h3>
+          <div style="font-size:11px; color:var(--muted); margin-top:2px;">
+            1 sq = 1" (25.40 mm) = 5 ft • Snaps to 2" OpenLOCK grid • Enforces Standard Bundle caps (35 tiles, 12 strips, 75 clips)
+          </div>
+        </div>
+        <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+          <select id="floor-saved-select" onchange="loadSavedFloorLayout()" style="width:auto; font-size:12px;">
+            <option value="">-- New / Unsaved Floor --</option>
+          </select>
+          <input id="floor-name" value="Floor 1 Layout" style="width:150px; font-size:12px;" placeholder="Floor Name">
+          <button class="btn" style="background:#38bdf8; color:#082f49; font-weight:700; padding:6px 10px; font-size:12px;" onclick="generateProceduralFloor()">🎲 Generate</button>
+          <button class="btn secondary" style="padding:6px 10px; font-size:12px;" onclick="generateHubFloor()" title="Map active Campaign Hub & Micro Nodes onto physical tiles">🗺️ From Active Hub</button>
+          <button class="btn amber" style="padding:6px 10px; font-size:12px;" onclick="saveCurrentFloor()">💾 Save &amp; Build Sheet</button>
+          <button class="btn secondary" style="padding:6px 10px; font-size:12px; color:#fca5a5;" onclick="deleteCurrentFloor()">🗑️</button>
+        </div>
+      </div>
+
+      <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; align-items:center; background:#0b0f19; padding:8px 10px; border-radius:8px; border:1px solid var(--border);">
+        <label style="margin:0; font-size:11px;">Seed: <input type="number" id="floor-seed" value="1042" style="width:80px; padding:3px 6px; font-size:11px;"></label>
+        <label style="margin:0; font-size:11px;">Party Pods:
+          <select id="floor-party-size" style="width:auto; padding:3px 6px; font-size:11px;">
+            <option value="4" selected>4 Pods</option><option value="3">3 Pods</option><option value="2">2 Pods</option><option value="1">1 Pod</option><option value="0">0</option>
+          </select>
+        </label>
+        <label style="margin:0; font-size:11px;">Boss Arena:
+          <select id="floor-arena-type" style="width:auto; padding:3px 6px; font-size:11px;">
+            <option value="std" selected>16×16 Standard</option><option value="mega">24×16 Mega</option><option value="none">None</option>
+          </select>
+        </label>
+        <label style="margin:0; font-size:11px;">Bundle:
+          <select id="floor-bundle-mult" onchange="validateCurrentFloor()" style="width:auto; padding:3px 6px; font-size:11px;">
+            <option value="1" selected>1× Standard (35 tiles / 75 clips)</option>
+            <option value="2">2× Double (70 tiles / 150 clips)</option>
+            <option value="3">3× Mega (105 tiles / 225 clips)</option>
+          </select>
+        </label>
+        <label style="margin:0; font-size:11px; display:flex; align-items:center; gap:4px; cursor:pointer;">
+          <input type="checkbox" id="floor-franchise-chk" checked style="width:auto;"> 6×12 Franchise Hall
+        </label>
+        <label style="margin:0; font-size:11px; display:flex; align-items:center; gap:4px; cursor:pointer;" title="Automatically expand tile/clip budget when loaded Campaign Nodes & Beats exceed 1 Standard Bundle">
+          <input type="checkbox" id="floor-autoscale-chk" checked style="width:auto;"> Auto-Fit Nodes/Beats
+        </label>
+        <span style="flex:1;"></span>
+        <select id="floor-add-sku" style="width:auto; padding:3px 6px; font-size:11px;"></select>
+        <button class="btn secondary" style="padding:4px 8px; font-size:11px;" onclick="addFloorTile()">＋ Add Tile</button>
+        <button class="btn secondary" style="padding:4px 8px; font-size:11px;" onclick="rotateSelectedFloorTile()">↻ Rotate 90°</button>
+        <button class="btn secondary" style="padding:4px 8px; font-size:11px; color:#fca5a5;" onclick="deleteSelectedFloorTile()">✖ Remove Tile</button>
+      </div>
+
+      <div style="display:grid; grid-template-columns: 1fr 290px; gap:12px; margin-top:10px; align-items:start;">
+        <div style="background:#050811; border:1px solid var(--border); border-radius:8px; overflow:auto; position:relative;">
+          <canvas id="floor-canvas" width="900" height="540" style="display:block; cursor:grab;"></canvas>
+        </div>
+        <div style="background:#0b0f19; border:1px solid var(--border); border-radius:8px; padding:10px; font-size:12px;">
+          <div id="floor-stats-box" style="margin-bottom:8px; line-height:1.5;">Click <b>Generate</b> to build a floor layout.</div>
+          <div id="floor-validation-box" style="margin-bottom:8px; font-size:11px;"></div>
+          <div style="font-weight:700; color:#7dd3fc; margin-bottom:4px; border-top:1px solid var(--border); padding-top:6px;">Inventory (Used / Cap)</div>
+          <div id="floor-inventory-list" style="max-height:310px; overflow-y:auto; font-size:11px; display:flex; flex-direction:column; gap:3px;"></div>
         </div>
       </div>
     </div>
@@ -1817,13 +1938,15 @@ async function sendChat() {
     chatHistory.push({ role: 'assistant', content: res.reply || '' });
 
     let extraHtml = '';
-    if (res.dcc_character) {
-      applyDccCharacterToForm(res.dcc_character);
-      await refreshDccList(res.dcc_character.id);
-      extraHtml += `
-        <div style="margin-top:10px; display:flex; gap:8px; flex-wrap:wrap;">
-          <button class="btn" style="padding:7px 14px; font-size:12px; background:#10b981; color:#042f2e; font-weight:700;" onclick="switchTab('dcc', document.getElementById('nav-btn-dcc'))">🎲 Open "${escapeHtml(res.dcc_character.name || 'Crawler')}" in DCC Sheet &amp; Journal</button>
-        </div>`;
+    if (res.dcc_character || (res.dcc_characters && res.dcc_characters.length)) {
+      const list = (res.dcc_characters && res.dcc_characters.length) ? res.dcc_characters : [res.dcc_character];
+      const activeChar = res.dcc_character || list[list.length - 1];
+      applyDccCharacterToForm(activeChar);
+      await refreshDccList(activeChar.id);
+      const btns = list.map(ch =>
+        `<button class="btn" style="padding:7px 14px; font-size:12px; background:#10b981; color:#042f2e; font-weight:700;" onclick="document.getElementById('dcc-saved-select').value='${escapeHtml(ch.id)}'; loadSelectedDccCharacter(); switchTab('dcc', document.getElementById('nav-btn-dcc'))">🎲 Open "${escapeHtml(ch.name || 'Crawler')}" in DCC Sheet &amp; Journal</button>`
+      ).join('');
+      extraHtml += `<div style="margin-top:10px; display:flex; gap:8px; flex-wrap:wrap;">${btns}</div>`;
     }
     if (res.sw5e_character || res.sw5e_ship) {
       if (res.sw5e_character) applySw5eCharToForm(res.sw5e_character);
@@ -3086,6 +3209,7 @@ async function initCampaignTab() {
       renderCampaignWorkspace();
     }
     refreshParty();
+    initFloorGenerator();
   } catch (e) { console.error('initCampaignTab:', e); }
 }
 
@@ -3497,6 +3621,421 @@ function copyProjectorPrompt() {
   document.getElementById('camp-status').textContent = '📋 Copied Projector Map Prompt to clipboard!';
 }
 
+async function clearCampaignNow() {
+  const sys = activeCampSystem || 'dcc';
+  const sysLbl = (typeof PARTY_SYS_LABEL !== 'undefined' && PARTY_SYS_LABEL[sys]) ? PARTY_SYS_LABEL[sys] : sys.toUpperCase();
+  if (!confirm(`Clear all ${sysLbl} Hubs, Nodes, Beats, Entities, Party Roster, and Floor Layouts to start fresh?\n\n(Click OK to clear ${sysLbl}, or Cancel to abort.)`)) {
+    return;
+  }
+  const clearAll = confirm('Also clear ALL other rulesets (DCC, D&D 5e, SW5e)?\n\nClick OK to wipe ALL systems, or Cancel to clear ONLY ' + sysLbl + '.');
+  const clearDocs = confirm('Also delete imported .md source files in campaign_vault/source_docs/?');
+  const res = await api('/api/campaign/clear', 'POST', {
+    campaign_system: sys,
+    scope: clearAll ? 'all' : 'current',
+    clear_source_docs: clearDocs,
+  });
+  if (res.ok) {
+    activeHubId = '';
+    activeNodeId = '';
+    activeBeatId = '';
+    floorCurrentId = '';
+    floorPlacements = [];
+    await initCampaignTab();
+    document.getElementById('camp-status').textContent = `🧹 Cleared ${clearAll ? 'all campaign systems' : sysLbl} — ready for a fresh campaign!`;
+  }
+}
+
+// ============================================================================
+// MODULAR FLOOR TILE GENERATOR UI
+// ============================================================================
+let floorCatalog = {};
+let floorDefaultInv = {};
+let floorSavedLayouts = [];
+let floorPlacements = [];
+let floorSelectedIdx = -1;
+let floorDragIdx = -1;
+let floorDragOffX = 0;
+let floorDragOffY = 0;
+let floorCurrentId = '';
+const FLOOR_PX = 18;
+
+async function initFloorGenerator() {
+  try {
+    const res = await api('/api/floor/catalog?system=' + encodeURIComponent(activeCampSystem || 'dcc'));
+    if (!res.ok) return;
+    floorCatalog = res.catalog || {};
+    floorDefaultInv = res.default_inventory || {};
+    floorSavedLayouts = res.layouts || [];
+
+    const addSel = document.getElementById('floor-add-sku');
+    if (addSel && !addSel.options.length) {
+      Object.values(floorCatalog).forEach(s => {
+        const opt = document.createElement('option');
+        opt.value = s.sku;
+        opt.textContent = `${s.label} (${s.gx}×${s.gy})`;
+        addSel.appendChild(opt);
+      });
+    }
+    refreshSavedFloorSelect();
+    setupFloorCanvasEvents();
+    if (!floorPlacements.length) {
+      await generateProceduralFloor();
+    } else {
+      renderFloorCanvas();
+    }
+  } catch (e) { console.error('initFloorGenerator:', e); }
+}
+
+function refreshSavedFloorSelect() {
+  const sel = document.getElementById('floor-saved-select');
+  if (!sel) return;
+  const prev = floorCurrentId || sel.value;
+  sel.innerHTML = '<option value="">-- New / Unsaved Floor --</option>';
+  floorSavedLayouts.forEach(l => {
+    const opt = document.createElement('option');
+    opt.value = l.id;
+    opt.textContent = `${l.name} (${(l.validation?.footprint_feet || [0,0]).join('×')} ft)`;
+    sel.appendChild(opt);
+  });
+  if (prev) sel.value = prev;
+}
+
+function loadSavedFloorLayout() {
+  const id = document.getElementById('floor-saved-select').value;
+  floorCurrentId = id;
+  if (!id) return;
+  const found = floorSavedLayouts.find(l => l.id === id);
+  if (!found) return;
+  document.getElementById('floor-name').value = found.name || 'Floor Layout';
+  document.getElementById('floor-seed').value = found.seed || 0;
+  floorPlacements = JSON.parse(JSON.stringify(found.placements || []));
+  floorSelectedIdx = -1;
+  renderFloorValidation(found.validation || {});
+  renderFloorCanvas();
+}
+
+async function generateProceduralFloor() {
+  floorCurrentId = '';
+  const seed = parseInt(document.getElementById('floor-seed').value || '0', 10) || Math.floor(1000 + Math.random() * 90000);
+  document.getElementById('floor-seed').value = seed;
+  const res = await api('/api/floor/generate', 'POST', {
+    mode: 'procedural',
+    seed,
+    party_size: parseInt(document.getElementById('floor-party-size').value, 10),
+    arena_type: document.getElementById('floor-arena-type').value,
+    bundle_multiplier: parseInt(document.getElementById('floor-bundle-mult').value, 10),
+    include_franchise_hall: document.getElementById('floor-franchise-chk').checked,
+  });
+  if (res.ok) {
+    floorPlacements = res.placements || [];
+    floorSelectedIdx = -1;
+    renderFloorValidation(res.validation || {});
+    renderFloorCanvas();
+  }
+}
+
+async function generateHubFloor() {
+  if (!activeHubId) return alert('Select a Macro Hub in the Campaign Organizer first.');
+  floorCurrentId = '';
+  const autoScale = document.getElementById('floor-autoscale-chk')?.checked !== false;
+  const res = await api('/api/floor/generate', 'POST', {
+    mode: 'hub',
+    hub_id: activeHubId,
+    campaign_system: activeCampSystem,
+    seed: parseInt(document.getElementById('floor-seed').value || '0', 10),
+    party_size: parseInt(document.getElementById('floor-party-size').value, 10),
+    arena_type: document.getElementById('floor-arena-type').value,
+    bundle_multiplier: parseInt(document.getElementById('floor-bundle-mult').value, 10),
+    auto_scale: autoScale,
+  });
+  if (res.ok) {
+    if (res.auto_scaled_bundles && document.getElementById('floor-bundle-mult')) {
+      const sel = document.getElementById('floor-bundle-mult');
+      if (![...sel.options].some(o => parseInt(o.value, 10) === res.auto_scaled_bundles)) {
+        const opt = document.createElement('option');
+        opt.value = String(res.auto_scaled_bundles);
+        opt.textContent = `${res.auto_scaled_bundles}× Auto-Scaled (${res.auto_scaled_bundles * 35} tiles)`;
+        sel.appendChild(opt);
+      }
+      sel.value = String(res.auto_scaled_bundles);
+    }
+    floorPlacements = res.placements || [];
+    floorSelectedIdx = -1;
+    renderFloorValidation(res.validation || {});
+    renderFloorCanvas();
+    document.getElementById('camp-status').textContent = `🗺️ Mapped ${res.nodes_mapped || 0} Nodes & ${res.beats_mapped || 0} Beats onto floor layout.`;
+  } else {
+    alert(res.error || 'Failed to build from hub.');
+  }
+}
+
+async function validateCurrentFloor() {
+  const res = await api('/api/floor/validate', 'POST', {
+    placements: floorPlacements,
+    bundle_multiplier: parseInt(document.getElementById('floor-bundle-mult').value, 10),
+  });
+  if (res.ok) renderFloorValidation(res.validation || {});
+  renderFloorCanvas();
+}
+
+async function saveCurrentFloor() {
+  const name = document.getElementById('floor-name').value.trim() || 'Floor Layout';
+  const res = await api('/api/floor/save', 'POST', {
+    id: floorCurrentId,
+    hub_id: activeHubId || '',
+    campaign_system: activeCampSystem || 'dcc',
+    name,
+    seed: parseInt(document.getElementById('floor-seed').value || '0', 10),
+    bundle_multiplier: parseInt(document.getElementById('floor-bundle-mult').value, 10),
+    placements: floorPlacements,
+  });
+  if (res.ok) {
+    floorCurrentId = res.id;
+    floorSavedLayouts = res.layouts || [];
+    refreshSavedFloorSelect();
+    renderFloorValidation(res.validation || {});
+    document.getElementById('camp-status').textContent = `✅ Saved "${name}" & exported build sheet (${res.build_sheet_path || 'vault'})`;
+  }
+}
+
+async function deleteCurrentFloor() {
+  if (!floorCurrentId) return;
+  const res = await api('/api/floor/delete', 'POST', { id: floorCurrentId, campaign_system: activeCampSystem });
+  if (res.ok) {
+    floorCurrentId = '';
+    floorSavedLayouts = res.layouts || [];
+    refreshSavedFloorSelect();
+    document.getElementById('camp-status').textContent = '🗑️ Deleted saved floor layout.';
+  }
+}
+
+function rotatedSpecJS(sku, rot) {
+  const s = floorCatalog[sku];
+  if (!s) return { gx: 2, gy: 2, borders: [0,0,0,0], door_notches: [], category: 'room', color: '#1e293b', label: sku };
+  let gx = s.gx, gy = s.gy;
+  let [bS, bN, bW, bE] = s.borders;
+  let notches = JSON.parse(JSON.stringify(s.door_notches || []));
+  const steps = ((Math.round(rot / 90) % 4) + 4) % 4;
+  for (let i = 0; i < steps; i++) {
+    [bS, bN, bW, bE] = [bE, bW, bS, bN];
+    notches = notches.map(nt => {
+      if (nt.side === 'N') return { side: 'E', offset: nt.offset, length: nt.length };
+      if (nt.side === 'E') return { side: 'S', offset: gy - nt.offset - nt.length, length: nt.length };
+      if (nt.side === 'S') return { side: 'W', offset: nt.offset, length: nt.length };
+      return { side: 'N', offset: gy - nt.offset - nt.length, length: nt.length };
+    });
+    [gx, gy] = [gy, gx];
+  }
+  return { ...s, gx, gy, borders: [bS, bN, bW, bE], door_notches: notches };
+}
+
+function addFloorTile() {
+  const sku = document.getElementById('floor-add-sku').value;
+  if (!sku) return;
+  floorPlacements.push({ sku, x: 2, y: 2, rotation: 0, label: floorCatalog[sku]?.label || sku, node_id: '' });
+  floorSelectedIdx = floorPlacements.length - 1;
+  validateCurrentFloor();
+}
+
+function rotateSelectedFloorTile() {
+  if (floorSelectedIdx < 0 || floorSelectedIdx >= floorPlacements.length) return;
+  const p = floorPlacements[floorSelectedIdx];
+  p.rotation = ((p.rotation || 0) + 90) % 360;
+  validateCurrentFloor();
+}
+
+function deleteSelectedFloorTile() {
+  if (floorSelectedIdx < 0 || floorSelectedIdx >= floorPlacements.length) return;
+  floorPlacements.splice(floorSelectedIdx, 1);
+  floorSelectedIdx = -1;
+  validateCurrentFloor();
+}
+
+function renderFloorValidation(v) {
+  const stBox = document.getElementById('floor-stats-box');
+  const valBox = document.getElementById('floor-validation-box');
+  const invList = document.getElementById('floor-inventory-list');
+  if (!stBox || !valBox || !invList) return;
+  const [wFt, hFt] = v.footprint_feet || [0, 0];
+  const [wSq, hSq] = v.footprint_squares || [0, 0];
+  const stdTiles = v.standard_tile_cap || 35;
+  const stdStrips = v.standard_strip_cap || 12;
+  const stdClips = v.standard_clip_cap || 75;
+  const reqB = v.required_bundles || 1;
+  const delta = v.delta_over_standard || {};
+  const deltaEntries = Object.entries(delta);
+  const deltaHtml = deltaEntries.length
+    ? `<div style="margin-top:4px; padding:5px 7px; background:#1e1b4b; border:1px solid #f59e0b; border-radius:6px; font-size:11px; color:#fde68a;">
+         <b>Needs ${reqB}× Standard Sets</b> (extra over 1× set: ${deltaEntries.map(([k, n]) => `+${n} ${k}`).join(', ')})
+       </div>`
+    : `<div style="margin-top:4px; font-size:11px; color:#6ee7b7;">Fits within 1× Standard Bundle (35 tiles / 12 strips / 75 clips)</div>`;
+
+  stBox.innerHTML = `
+    <div><b>Footprint:</b> ${wFt}×${hFt} ft (${wSq}×${hSq} in)</div>
+    <div><b>Tiles Needed:</b> ${v.total_floor_tiles || 0}/${stdTiles} &nbsp;|&nbsp; <b>Strips:</b> ${v.total_strips || 0}/${stdStrips}</div>
+    <div><b>OpenLOCK Clips:</b> <span style="color:${(v.clips_needed||0)>(v.clip_cap||75)?'#fca5a5':'#6ee7b7'}">${v.clips_needed || 0}/${v.clip_cap || 75}</span> (std ${stdClips})</div>
+    ${deltaHtml}
+  `;
+  const errs = (v.errors || []).map(e => `<div style="color:#fca5a5;">❌ ${escapeHtml(e)}</div>`).join('');
+  const warns = (v.warnings || []).map(w => `<div style="color:#fde68a;">⚠️ ${escapeHtml(w)}</div>`).join('');
+  valBox.innerHTML = (errs || warns) ? (errs + warns) : '<div style="color:#6ee7b7;">✅ All tile seams &amp; inventory valid!</div>';
+
+  const used = v.used_inventory || {};
+  const mult = parseInt(document.getElementById('floor-bundle-mult')?.value || '1', 10) || 1;
+  invList.innerHTML = Object.keys(floorDefaultInv).map(sku => {
+    const cap = (floorDefaultInv[sku] || 0) * mult;
+    const u = sku === 'openlock_clip' ? (v.clips_needed || 0) : (used[sku] || 0);
+    const over = u > cap;
+    return `<div style="display:flex; justify-content:space-between; color:${over ? '#fca5a5' : (u > 0 ? '#e5e7eb' : 'var(--muted)')};"><span>${escapeHtml(sku)}</span><b>${u}/${cap}</b></div>`;
+  }).join('');
+}
+
+function renderFloorCanvas() {
+  const canvas = document.getElementById('floor-canvas');
+  if (!canvas) return;
+  // Grow the canvas (scrollable container) so large layouts like the Mega arena are never cut off
+  let maxGX = 0, maxGY = 0;
+  floorPlacements.forEach(p => {
+    const sp = rotatedSpecJS(p.sku, p.rotation || 0);
+    maxGX = Math.max(maxGX, (p.x || 0) + sp.gx);
+    maxGY = Math.max(maxGY, (p.y || 0) + sp.gy);
+  });
+  const needW = Math.max(900, (maxGX + 2) * FLOOR_PX);
+  const needH = Math.max(540, (maxGY + 2) * FLOOR_PX);
+  if (canvas.width !== needW) canvas.width = needW;
+  if (canvas.height !== needH) canvas.height = needH;
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width, H = canvas.height;
+  ctx.fillStyle = '#050811';
+  ctx.fillRect(0, 0, W, H);
+
+  // Draw 1" and 2" OpenLOCK snap grid
+  for (let x = 0; x < W; x += FLOOR_PX) {
+    ctx.strokeStyle = ((x / FLOOR_PX) % 2 === 0) ? '#1e293b' : '#0f172a';
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke();
+  }
+  for (let y = 0; y < H; y += FLOOR_PX) {
+    ctx.strokeStyle = ((y / FLOOR_PX) % 2 === 0) ? '#1e293b' : '#0f172a';
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+  }
+
+  // Draw floor tiles first, then strips on top
+  const ordered = floorPlacements.map((p, idx) => ({ p, idx })).sort((a, b) => {
+    const ca = floorCatalog[a.p.sku]?.category === 'strip' ? 1 : 0;
+    const cb = floorCatalog[b.p.sku]?.category === 'strip' ? 1 : 0;
+    return ca - cb;
+  });
+
+  ordered.forEach(({ p, idx }) => {
+    const sp = rotatedSpecJS(p.sku, p.rotation || 0);
+    const px = p.x * FLOOR_PX, py = p.y * FLOOR_PX;
+    const pw = sp.gx * FLOOR_PX, ph = sp.gy * FLOOR_PX;
+
+    ctx.fillStyle = sp.color || '#1e293b';
+    ctx.fillRect(px + 1, py + 1, pw - 2, ph - 2);
+
+    // Internal 1" V-groove lines
+    if (sp.category !== 'strip') {
+      ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+      ctx.lineWidth = 1;
+      for (let gx = 1; gx < sp.gx; gx++) {
+        ctx.beginPath(); ctx.moveTo(px + gx * FLOOR_PX, py); ctx.lineTo(px + gx * FLOOR_PX, py + ph); ctx.stroke();
+      }
+      for (let gy = 1; gy < sp.gy; gy++) {
+        ctx.beginPath(); ctx.moveTo(px, py + gy * FLOOR_PX); ctx.lineTo(px + pw, py + gy * FLOOR_PX); ctx.stroke();
+      }
+
+      // Closed 3mm painted perimeter borders [S, N, W, E]
+      const [bS, bN, bW, bE] = sp.borders;
+      ctx.strokeStyle = '#94a3b8';
+      ctx.lineWidth = 3;
+      if (bN) { ctx.beginPath(); ctx.moveTo(px, py + 1.5); ctx.lineTo(px + pw, py + 1.5); ctx.stroke(); }
+      if (bS) { ctx.beginPath(); ctx.moveTo(px, py + ph - 1.5); ctx.lineTo(px + pw, py + ph - 1.5); ctx.stroke(); }
+      if (bW) { ctx.beginPath(); ctx.moveTo(px + 1.5, py); ctx.lineTo(px + 1.5, py + ph); ctx.stroke(); }
+      if (bE) { ctx.beginPath(); ctx.moveTo(px + pw - 1.5, py); ctx.lineTo(px + pw - 1.5, py + ph); ctx.stroke(); }
+
+      // Doorway notches
+      (sp.door_notches || []).forEach(nt => {
+        ctx.strokeStyle = '#10b981';
+        ctx.lineWidth = 4;
+        if (nt.side === 'S') { ctx.beginPath(); ctx.moveTo(px + nt.offset * FLOOR_PX, py + ph - 1.5); ctx.lineTo(px + (nt.offset + nt.length) * FLOOR_PX, py + ph - 1.5); ctx.stroke(); }
+        if (nt.side === 'N') { ctx.beginPath(); ctx.moveTo(px + nt.offset * FLOOR_PX, py + 1.5); ctx.lineTo(px + (nt.offset + nt.length) * FLOOR_PX, py + 1.5); ctx.stroke(); }
+        if (nt.side === 'W') { ctx.beginPath(); ctx.moveTo(px + 1.5, py + nt.offset * FLOOR_PX); ctx.lineTo(px + 1.5, py + (nt.offset + nt.length) * FLOOR_PX); ctx.stroke(); }
+        if (nt.side === 'E') { ctx.beginPath(); ctx.moveTo(px + pw - 1.5, py + nt.offset * FLOOR_PX); ctx.lineTo(px + pw - 1.5, py + (nt.offset + nt.length) * FLOOR_PX); ctx.stroke(); }
+      });
+    }
+
+    if (idx === floorSelectedIdx) {
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(px, py, pw, ph);
+    } else if (p.node_id && p.node_id === activeNodeId) {
+      ctx.strokeStyle = '#f59e0b';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(px + 1, py + 1, pw - 2, ph - 2);
+    }
+
+    ctx.fillStyle = '#e2e8f0';
+    ctx.font = '10px sans-serif';
+    const txt = p.label || sp.sku;
+    if (pw >= 34) ctx.fillText(txt.slice(0, 14), px + 4, py + 13);
+  });
+}
+
+let floorEventsBound = false;
+function setupFloorCanvasEvents() {
+  if (floorEventsBound) return;
+  const canvas = document.getElementById('floor-canvas');
+  if (!canvas) return;
+  floorEventsBound = true;
+
+  canvas.addEventListener('mousedown', (ev) => {
+    const r = canvas.getBoundingClientRect();
+    const gx = (ev.clientX - r.left) / FLOOR_PX;
+    const gy = (ev.clientY - r.top) / FLOOR_PX;
+    floorSelectedIdx = -1;
+    floorDragIdx = -1;
+    for (let i = floorPlacements.length - 1; i >= 0; i--) {
+      const p = floorPlacements[i];
+      const sp = rotatedSpecJS(p.sku, p.rotation || 0);
+      if (gx >= p.x && gx <= p.x + sp.gx && gy >= p.y && gy <= p.y + sp.gy) {
+        floorSelectedIdx = i;
+        floorDragIdx = i;
+        floorDragOffX = gx - p.x;
+        floorDragOffY = gy - p.y;
+        if (p.node_id && p.node_id !== activeNodeId) {
+          activeNodeId = p.node_id;
+          renderCampaignWorkspace();
+        }
+        break;
+      }
+    }
+    renderFloorCanvas();
+  });
+
+  window.addEventListener('mousemove', (ev) => {
+    if (floorDragIdx < 0) return;
+    const r = canvas.getBoundingClientRect();
+    const gx = (ev.clientX - r.left) / FLOOR_PX - floorDragOffX;
+    const gy = (ev.clientY - r.top) / FLOOR_PX - floorDragOffY;
+    const p = floorPlacements[floorDragIdx];
+    const isStrip = floorCatalog[p.sku]?.category === 'strip';
+    const step = isStrip ? 1 : 2; // snap floor tiles to 2-inch OpenLOCK grid
+    p.x = Math.max(0, Math.round(gx / step) * step);
+    p.y = Math.max(0, Math.round(gy / step) * step);
+    renderFloorCanvas();
+  });
+
+  window.addEventListener('mouseup', () => {
+    if (floorDragIdx >= 0) {
+      floorDragIdx = -1;
+      validateCurrentFloor();
+    }
+  });
+}
+
 async function testGeminiConnection() {
   const st = document.getElementById('gemini-test-status');
   st.style.color = 'var(--amber)';
@@ -3695,6 +4234,17 @@ class AIHubHandler(BaseHTTPRequestHandler):
             qs = urllib.parse.parse_qs(parsed.query)
             sys_key = (qs.get("system") or [""])[0]
             self._send_json({"ok": True, **campaign_engine.get_campaign_tree(sys_key)})
+            return
+
+        if path == "/api/floor/catalog":
+            qs = urllib.parse.parse_qs(parsed.query)
+            sys_key = (qs.get("system") or [""])[0]
+            self._send_json({
+                "ok": True,
+                "catalog": floor_generator.TILE_CATALOG,
+                "default_inventory": floor_generator.DEFAULT_INVENTORY,
+                "layouts": campaign_engine.list_floor_layouts(sys_key),
+            })
             return
 
         if path == "/api/rules/status":
@@ -4066,6 +4616,71 @@ class AIHubHandler(BaseHTTPRequestHandler):
                         body.get("reason", ""),
                     )
                 self._send_json({"ok": True, **res})
+                return
+
+            if path == "/api/campaign/clear":
+                res = campaign_engine.clear_campaign_data(
+                    body.get("campaign_system", "dcc"),
+                    body.get("scope", "current"),
+                    bool(body.get("clear_source_docs", False)),
+                )
+                self._send_json(res)
+                return
+
+            if path == "/api/floor/generate":
+                mode = body.get("mode", "procedural")
+                if mode == "hub" and body.get("hub_id"):
+                    tree = campaign_engine.get_campaign_tree(body.get("campaign_system", ""))
+                    hub = next((h for h in tree.get("hubs", []) if h["id"] == body["hub_id"]), None)
+                    if not hub:
+                        self._send_json({"ok": False, "error": "Selected Hub not found."}, code=400)
+                        return
+                    nodes = [n for n in tree.get("nodes", []) if n.get("hub_id") == hub["id"]]
+                    node_id_set = {n["id"] for n in nodes}
+                    beats = [b for b in tree.get("beats", []) if b.get("node_id") in node_id_set]
+                    res = floor_generator.generate_from_hub(hub, nodes, beats, body)
+                else:
+                    res = floor_generator.generate_floor(body)
+                self._send_json(res)
+                return
+
+            if path == "/api/floor/validate":
+                inv = floor_generator.scaled_inventory(
+                    int(body.get("bundle_multiplier", 1)),
+                    body.get("inventory"),
+                )
+                val = floor_generator.validate_layout(body.get("placements") or [], inv)
+                self._send_json({"ok": True, "inventory": inv, "validation": val})
+                return
+
+            if path == "/api/floor/save":
+                inv = floor_generator.scaled_inventory(
+                    int(body.get("bundle_multiplier", 1)),
+                    body.get("inventory"),
+                )
+                placements = body.get("placements") or []
+                val = floor_generator.validate_layout(placements, inv)
+                name = body.get("name") or "Floor Layout"
+                md = floor_generator.export_build_sheet_md(name, placements, val)
+                saved = campaign_engine.save_floor_layout(
+                    {
+                        "id": body.get("id") or "",
+                        "hub_id": body.get("hub_id") or "",
+                        "campaign_system": body.get("campaign_system") or "dcc",
+                        "name": name,
+                        "seed": int(body.get("seed") or 0),
+                        "inventory": inv,
+                        "placements": placements,
+                        "validation": val,
+                    },
+                    build_sheet_md=md,
+                )
+                self._send_json({"ok": True, **saved, "validation": val, "layouts": campaign_engine.list_floor_layouts(body.get("campaign_system") or "")})
+                return
+
+            if path == "/api/floor/delete":
+                ok = campaign_engine.delete_floor_layout(body.get("id", ""))
+                self._send_json({"ok": ok, "layouts": campaign_engine.list_floor_layouts(body.get("campaign_system") or "")})
                 return
 
             if path == "/api/sw5e/calculate-char":
