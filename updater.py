@@ -18,11 +18,59 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.2.1"
 GITHUB_REPO = "joeripari-lab/ttrpg-ai-hub"
 INSTALLER_ASSET_PREFIX = "TTRPG_AI_Hub_Setup"
 # Installer downloads must start on one of these hosts (GitHub then redirects to its asset CDN).
 ALLOWED_DOWNLOAD_HOSTS = {"github.com", "api.github.com"}
+
+# Live progress of an in-app update, polled by the UI while the installer downloads.
+_progress_lock = threading.Lock()
+UPDATE_PROGRESS: dict = {"stage": "idle", "done": 0, "total": 0, "message": ""}
+
+
+def _set_progress(**kw) -> None:
+    with _progress_lock:
+        UPDATE_PROGRESS.update(kw)
+
+
+def get_update_progress() -> dict:
+    with _progress_lock:
+        return dict(UPDATE_PROGRESS)
+
+
+def _installer_env() -> dict:
+    """
+    Environment for the installer (and the app it relaunches) without this frozen app's
+    PyInstaller variables, so the new copy starts as a fresh top-level process.
+    """
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("_PYI_", "_MEI"))}
+    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    return env
+
+
+def launch_installer(installer: Path, log_path: Path) -> subprocess.Popen:
+    """
+    Start the Inno Setup installer directly (no cmd.exe: quoting a `start "" "..."` line through
+    subprocess turned the quotes into \\" and the installer never ran), detached from this process.
+    """
+    args = [
+        str(installer),
+        "/SILENT", "/SP-", "/SUPPRESSMSGBOXES", "/NORESTART",
+        "/CLOSEAPPLICATIONS",
+        f"/LOG={log_path}",
+    ]
+    flags = (getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
+             | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
+             | getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0x01000000))
+    try:
+        return subprocess.Popen(args, creationflags=flags, close_fds=True, env=_installer_env(),
+                                cwd=str(installer.parent))
+    except OSError:
+        # Some launchers run us in a job that forbids breakaway; start without it.
+        flags &= ~getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0x01000000)
+        return subprocess.Popen(args, creationflags=flags, close_fds=True, env=_installer_env(),
+                                cwd=str(installer.parent))
 
 
 def _parse_version(ver: str) -> tuple[int, ...]:
@@ -167,42 +215,55 @@ def download_and_apply_update(
     accept = "application/octet-stream" if "api.github.com" in download_url else "*/*"
     req = _github_request(download_url, github_token, accept=accept)
     hasher = hashlib.sha256()
+    _set_progress(stage="downloading", done=0, total=0, message=f"Downloading {safe_name}...")
     try:
-        with urllib.request.urlopen(req, timeout=180) as resp, open(dest, "wb") as f:
+        with urllib.request.urlopen(req, timeout=60) as resp, open(dest, "wb") as f:
+            total = int(resp.headers.get("Content-Length") or 0)
+            done = 0
+            _set_progress(total=total)
             while True:
                 chunk = resp.read(1024 * 256)
                 if not chunk:
                     break
                 hasher.update(chunk)
                 f.write(chunk)
+                done += len(chunk)
+                _set_progress(done=done)
     except Exception as e:
+        _set_progress(stage="error", message=f"Failed to download update: {e}")
         return {"ok": False, "error": f"Failed to download update: {e}"}
 
+    _set_progress(stage="verifying", message="Verifying the download...")
     if not hmac.compare_digest(hasher.hexdigest(), expected_sha256):
         dest.unlink(missing_ok=True)
+        _set_progress(stage="error", message="SHA-256 verification failed.")
         return {"ok": False, "error": "Downloaded installer failed SHA-256 verification and was deleted."}
 
     if not dest.exists() or dest.stat().st_size < 100_000:
+        _set_progress(stage="error", message="Downloaded installer is incomplete.")
         return {"ok": False, "error": "Downloaded installer file is invalid or incomplete."}
 
-    # Launch silent Inno Setup upgrade after short delay, then exit current process so files aren't locked
-    cmd_str = (
-        f'ping -n 2 127.0.0.1 >nul && '
-        f'start "" "{dest}" /SILENT /SP- /CLOSEAPPLICATIONS /RESTARTAPPLICATIONS'
-    )
-    creationflags = getattr(subprocess, "DETACHED_PROCESS", 0x00000008) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
-    subprocess.Popen(
-        ["cmd.exe", "/c", cmd_str],
-        creationflags=creationflags,
-        close_fds=True,
-    )
+    log_path = upd_dir / "install.log"
+    try:
+        launch_installer(dest, log_path)
+    except Exception as e:
+        _set_progress(stage="error", message=f"Could not start the installer: {e}")
+        return {
+            "ok": False,
+            "error": f"Downloaded the update but could not start the installer ({e}). "
+                     f"Run it yourself: {dest}",
+            "installer_path": str(dest),
+        }
 
-    threading.Timer(0.6, lambda: os._exit(0)).start()
+    # Exit so the installer can replace our files; it reopens the app when it finishes.
+    _set_progress(stage="installing", message="Installing... the app will close and reopen in a moment.")
+    threading.Timer(1.5, lambda: os._exit(0)).start()
     return {
         "ok": True,
         "restarting": True,
         "installer_path": str(dest),
-        "message": f"Downloaded {safe_name}. Installing update and restarting...",
+        "log_path": str(log_path),
+        "message": f"Downloaded and verified {safe_name}. Installing now: the app will close and reopen in a moment.",
     }
 
 

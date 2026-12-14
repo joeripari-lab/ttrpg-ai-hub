@@ -34,6 +34,7 @@ import floor_generator
 import party_tracker
 import tracker_ui
 import updater
+import context_budget
 
 # ============================================================================
 # PATHS & CONFIGURATION
@@ -278,6 +279,65 @@ def _call_cloud_provider(messages, cfg, temperature=0.7, max_tokens=1600):
     raise RuntimeError(f"No Cloud LLM provider succeeded ({last_err or 'missing API key'}).")
 
 
+def cloud_ai_configured(cfg=None):
+    """True when at least one cloud provider has an API key (config or environment)."""
+    cfg = cfg or load_config()
+    return bool(
+        get_effective_gemini_key(cfg)
+        or (cfg.get("openai_api_key") or os.environ.get("OPENAI_API_KEY", "")).strip()
+        or (cfg.get("anthropic_api_key") or os.environ.get("ANTHROPIC_API_KEY", "")).strip()
+    )
+
+
+def context_check(probe=False, mode=None, cloud_first=None, cloud_ok=None):
+    """Rate each game system's context needs against the AI setup (saved, or previewed by the Setup Wizard)."""
+    cfg = load_config()
+    local = context_budget.detect_local_context(cfg, probe=probe)
+    view = dict(cfg)
+    if mode in ("local", "cloud", "hybrid"):
+        view["setup_mode"] = mode
+        if cloud_first is not None:
+            view["llm_provider_mode"] = "gemini_first" if cloud_first else "local_only"
+    has_cloud = cloud_ai_configured(cfg) if cloud_ok is None else bool(cloud_ok)
+    return context_budget.assess(view, has_cloud, local)
+
+
+def _local_context_guard(messages, cfg, setup_mode, cloud_tried, temperature, max_tokens):
+    """
+    Before a local call: if the prompt won't fit the local model's context window, send it to
+    cloud AI in Hybrid mode, otherwise flag a warning for the chat reply.
+    Returns the cloud reply when it rerouted, else None.
+    """
+    try:
+        local = context_budget.detect_local_context(cfg, probe=True)
+    except Exception:
+        return None
+    ctx = local.get("context_length")
+    if not ctx:
+        return None
+    need = context_budget.estimate_messages_tokens(messages) + int(max_tokens or 0)
+    if need <= ctx:
+        return None
+    model = local.get("model") or "local model"
+    if setup_mode == "hybrid" and not cloud_tried and cloud_ai_configured(cfg):
+        try:
+            reply = _call_cloud_provider(messages, cfg, temperature=temperature, max_tokens=max_tokens)
+            log_agent(f"[Context] ~{need:,} tokens > {model} context {ctx:,} -> sent to Cloud AI.")
+            context_budget.set_notice(
+                f"This chat needed about {need:,} tokens, more than your local model ({model}) has room for "
+                f"({ctx:,}), so Hybrid mode sent it to cloud AI.", "info")
+            return reply
+        except Exception as cloud_err:
+            log_agent(f"[Context] Cloud reroute failed ({cloud_err}); using local model anyway.")
+    context_budget.set_notice(
+        f"This chat needed about {need:,} tokens, but your local model ({model}) is set to {ctx:,}. "
+        f"It dropped the start of the prompt (its instructions and rules), so this answer may be wrong. "
+        f"Raise the model's context length or set up Hybrid mode with a cloud API key "
+        f"(Models & Settings → Context Size Check).", "warn")
+    log_agent(f"[Context] ~{need:,} tokens > {model} context {ctx:,}; prompt will be truncated.")
+    return None
+
+
 def call_local_llm(messages, temperature=0.7, max_tokens=1200):
     cfg = load_config()
     setup_mode = cfg.get("setup_mode", "")
@@ -288,11 +348,17 @@ def call_local_llm(messages, temperature=0.7, max_tokens=1200):
     if setup_mode == "cloud":
         return _call_cloud_provider(messages, cfg, temperature=temperature, max_tokens=max_tokens)
 
+    cloud_tried = False
     if setup_mode == "hybrid" and legacy_mode == "gemini_first":
         try:
             return _call_cloud_provider(messages, cfg, temperature=temperature, max_tokens=max_tokens)
         except Exception as cloud_err:
+            cloud_tried = True
             log_agent(f"[Hybrid] Cloud unavailable ({cloud_err}) -> falling back to Local LLM...")
+
+    rerouted = _local_context_guard(messages, cfg, setup_mode, cloud_tried, temperature, max_tokens)
+    if rerouted is not None:
+        return rerouted
 
     # Local execution: Ollama / LM Studio
     for label, base_url in [
@@ -918,17 +984,25 @@ INDEX_HTML = r"""<!DOCTYPE html>
         </div>
         <div>
           <label style="margin-top:0;">Gemini API Key</label>
-          <input type="password" id="wiz-gemini-key" placeholder="AIzaSy...">
+          <input type="password" id="wiz-gemini-key" placeholder="AIzaSy..." oninput="refreshWizardContextSoon()">
         </div>
         <div>
           <label style="margin-top:0;">OpenAI API Key (ChatGPT)</label>
-          <input type="password" id="wiz-openai-key" placeholder="sk-...">
+          <input type="password" id="wiz-openai-key" placeholder="sk-..." oninput="refreshWizardContextSoon()">
         </div>
         <div>
           <label style="margin-top:0;">Anthropic API Key (Claude)</label>
-          <input type="password" id="wiz-anthropic-key" placeholder="sk-ant-...">
+          <input type="password" id="wiz-anthropic-key" placeholder="sk-ant-..." oninput="refreshWizardContextSoon()">
         </div>
       </div>
+    </div>
+
+    <div id="wiz-context-box" class="card" style="padding:12px; background:#0b0f19; margin-bottom:12px; border-color:#f59e0b;">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <b>🧠 Context Size Check</b>
+        <button class="btn secondary" style="padding:4px 10px; font-size:11px;" onclick="refreshWizardContext(true)">🔄 Check Local Model</button>
+      </div>
+      <div id="wiz-context-body" style="font-size:12px; margin-top:6px; color:var(--muted);">Checking...</div>
     </div>
 
     <div class="card" style="padding:12px; background:#0b0f19; margin-bottom:14px;">
@@ -985,7 +1059,7 @@ INDEX_HTML = r"""<!DOCTYPE html>
             <input type="checkbox" id="chat-dm-mode" style="width:auto;" onchange="onChatModeToggle('dm')">
             🧙 DM Companion Mode
           </label>
-          <select id="chat-dm-system" style="width:auto; padding:4px 8px; font-size:12px; border-color:#f59e0b;">
+          <select id="chat-dm-system" style="width:auto; padding:4px 8px; font-size:12px; border-color:#f59e0b;" onchange="updateChatContextBanner()">
             <option value="dnd5e">🐉 D&amp;D 5e Rules</option>
             <option value="sw5e">🚀 SW5e Rules</option>
             <option value="dcc">💣 Dungeon Crawler Carl Rules</option>
@@ -1011,6 +1085,8 @@ INDEX_HTML = r"""<!DOCTYPE html>
           <button type="button" class="btn secondary" style="padding:4px 9px; font-size:11px; border-color:#ef4444; color:#fecaca;" onclick="prefillDnd5ePrompt()">✨ /dnd5e</button>
         </div>
       </div>
+
+      <div id="chat-context-warning" style="display:none; margin-bottom:8px; padding:8px 12px; border-radius:8px; font-size:12px;"></div>
 
       <div class="row">
         <input type="text" id="chat-input" placeholder="Ask a rules or encounter question, or type '/dm ...', '/dcc ...', '/sw5e ...', '/dnd5e ...'" onkeydown="if(event.key==='Enter') sendChat()">
@@ -1783,10 +1859,23 @@ INDEX_HTML = r"""<!DOCTYPE html>
       </div>
     </div>
 
+    <div class="card" style="margin-top:14px; border-color:#f59e0b;" id="ctx-check-card">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <h3 style="margin:0; color:#fde68a;">🧠 Context Size Check</h3>
+        <button class="btn secondary" style="padding:5px 12px; font-size:12px;" onclick="refreshContextCheck(true)" title="Loads your local model if needed and reads the context size it runs with">🔄 Check Local Model</button>
+      </div>
+      <p style="font-size:12px; color:var(--muted); margin:6px 0 10px 0;">
+        Every message sends that system's guide, rules and rulebook excerpts to the AI. If the AI's context window is smaller than that, it quietly drops the start of the prompt (its instructions and rules) and answers get unreliable. Each system needs at least the <b>minimum</b> below. Local models need the room, or use <b>⚡ Hybrid</b> with a cloud API key so the big chats go to the cloud.
+      </p>
+      <div id="ctx-check-local" style="font-size:12px; margin-bottom:8px; color:var(--muted);">Checking...</div>
+      <div id="ctx-check-table"></div>
+      <div id="ctx-check-help" style="font-size:12px; margin-top:8px;"></div>
+    </div>
+
     <div class="card" style="margin-top:14px; border-color:#38bdf8;">
       <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
         <h3 style="margin:0; color:#7dd3fc;">🔄 App Updates (GitHub)</h3>
-        <span class="badge" id="app-version-badge">v1.2.0</span>
+        <span class="badge" id="app-version-badge">v1.2.1</span>
       </div>
       <p style="font-size:12px; color:var(--muted); margin:6px 0 10px 0;">
         Check <code>joeripari-lab/ttrpg-ai-hub</code> for new releases and install updates in-place without manually re-downloading or losing your saved characters, rules, or settings.
@@ -1920,6 +2009,7 @@ async function initDashboard() {
   initDnd5eTab();
   initCampaignTab();
   refreshRulesIndexStatus();
+  refreshContextCheck(false);
 }
 
 async function sendChat() {
@@ -1988,11 +2078,16 @@ async function sendChat() {
           <button class="btn" style="padding:7px 14px; font-size:12px; background:#ef4444; color:#fff; font-weight:700;" onclick="switchTab('dnd5e', document.getElementById('nav-btn-dnd5e'))">🐉 Open "${escapeHtml(res.dnd5e_character.name || 'Character')}" in D&amp;D 5e Sheet</button>
         </div>`;
     }
+    if (res.context_notice && res.context_notice.text) {
+      const warn = res.context_notice.level === 'warn';
+      extraHtml += `<div style="margin-top:10px; padding:7px 10px; border-radius:6px; font-size:12px; border:1px solid ${warn ? '#ef4444' : '#38bdf8'}; background:${warn ? 'rgba(239,68,68,0.12)' : 'rgba(56,189,248,0.10)'}; color:${warn ? '#fca5a5' : '#bae6fd'};">${warn ? '⛔' : '☁️'} ${escapeHtml(res.context_notice.text)}</div>`;
+    }
     const waitEl = document.getElementById(waitingId);
     if (waitEl) {
       waitEl.innerHTML = `${escapeHtml(res.reply || res.error || '').replace(/\n/g, '<br>')}${extraHtml}`;
     }
     box.scrollTop = box.scrollHeight;
+    refreshContextCheck(false);
   } catch (e) {
     const waitEl = document.getElementById(waitingId);
     if (waitEl) waitEl.textContent = '❌ Error: ' + e.message;
@@ -2017,6 +2112,7 @@ async function saveSettings() {
   });
   applySetupModeUI(mode);
   await refreshStatus();
+  refreshContextCheck(false);
   alert('Settings saved!');
 }
 
@@ -2033,6 +2129,7 @@ function selectWizardMode(mode) {
   document.querySelectorAll('input[name="wiz-mode"]').forEach(r => { r.checked = (r.value === mode); });
   document.getElementById('wiz-local-box').style.display = (mode === 'cloud') ? 'none' : 'block';
   document.getElementById('wiz-cloud-box').style.display = (mode === 'local') ? 'none' : 'block';
+  refreshWizardContextSoon();
 }
 
 async function refreshSetupWizardStatus() {
@@ -2898,6 +2995,139 @@ function onChatModeToggle(mode) {
   if (mode === 'dcc' && dcc.checked) { dm.checked = false; sw.checked = false; d5.checked = false; }
   if (mode === 'sw5e' && sw.checked) { dm.checked = false; dcc.checked = false; d5.checked = false; }
   if (mode === 'dnd5e' && d5.checked) { dm.checked = false; dcc.checked = false; sw.checked = false; }
+  updateChatContextBanner();
+}
+
+// ============================================================================
+// CONTEXT SIZE CHECK (does each system's prompt fit the AI's context window?)
+// ============================================================================
+let ctxCheck = null;
+const CTX_STATUS = {
+  ok:        { icon: '✅', label: 'Fits',            color: '#6ee7b7', bg: 'rgba(16,185,129,0.10)' },
+  cloud:     { icon: '☁️', label: 'Cloud AI',        color: '#7dd3fc', bg: 'rgba(56,189,248,0.10)' },
+  tight:     { icon: '⚠️', label: 'Tight',           color: '#fde68a', bg: 'rgba(245,158,11,0.12)' },
+  unknown:   { icon: '❔', label: 'Not checked',     color: '#cbd5e1', bg: 'rgba(148,163,184,0.10)' },
+  too_small: { icon: '⛔', label: 'Too small',       color: '#fca5a5', bg: 'rgba(239,68,68,0.12)' },
+  no_ai:     { icon: '⛔', label: 'No AI available', color: '#fca5a5', bg: 'rgba(239,68,68,0.12)' },
+};
+const fmtTok = n => n ? Number(n).toLocaleString() : '?';
+
+function ctxLocalLine(c) {
+  const l = (c && c.local) || {};
+  if (!l.online) return '🏠 Local AI: <span style="color:#fca5a5;">not running</span> (Ollama / LM Studio)';
+  const ctx = l.context_length
+    ? `<b style="color:#e2e8f0;">${fmtTok(l.context_length)}</b> tokens`
+    : '<span style="color:#fde68a;">unknown until the model is loaded</span> (click 🔄 Check Local Model)';
+  const max = l.max_context_length ? ` · model supports up to ${fmtTok(l.max_context_length)}` : '';
+  const cloud = c.cloud_ok ? ' · ☁️ cloud API key set' : ' · no cloud API key';
+  return `🏠 ${escapeHtml(l.provider)} · <code>${escapeHtml(l.model)}</code> · context ${ctx}${max}${cloud}`;
+}
+
+function ctxHelpHtml(c) {
+  const bad = (c.systems || []).filter(s => ['too_small', 'tight', 'no_ai', 'unknown'].includes(s.status));
+  if (!bad.length) return '';
+  const l = c.local || {};
+  const need = Math.max(...bad.map(s => s.minimum));
+  const rec = Math.max(...bad.map(s => s.recommended));
+  const tips = [];
+  if (bad.some(s => s.status === 'no_ai')) {
+    tips.push(c.mode === 'cloud' ? 'Add a cloud API key in <b>AI Compute &amp; API Settings</b> above.'
+                                 : 'Start Ollama or LM Studio, or add a cloud API key and use <b>⚡ Hybrid</b>.');
+  }
+  if (l.online && bad.some(s => s.status !== 'no_ai')) {
+    if (l.max_context_length && l.max_context_length < need) {
+      tips.push(`<code>${escapeHtml(l.model)}</code> only supports ${fmtTok(l.max_context_length)} tokens. Pick a local model with a bigger context, or use Hybrid / Cloud.`);
+    } else if (l.provider === 'Ollama') {
+      tips.push(`<b>Ollama:</b> raise <b>Context length</b> in the Ollama app's Settings to at least <b>${fmtTok(need)}</b> (${fmtTok(rec)} recommended), or set the environment variable <code>OLLAMA_CONTEXT_LENGTH=${rec}</code> and restart Ollama. Bigger contexts use more GPU memory.`);
+    } else {
+      tips.push(`<b>LM Studio:</b> reload the model with <b>Context Length</b> set to at least <b>${fmtTok(need)}</b> (${fmtTok(rec)} recommended).`);
+    }
+    if (c.mode !== 'cloud' && !c.cloud_ok) {
+      tips.push('<b>Or use ⚡ Hybrid:</b> add a cloud API key (Gemini, ChatGPT or Claude). Chats too big for the local model are then sent to the cloud automatically.');
+    }
+  }
+  if (!tips.length) return '';
+  return `<div style="padding:8px 10px; border:1px solid #f59e0b; border-radius:6px; background:rgba(245,158,11,0.08);"><b style="color:#fde68a;">How to fix</b><ul style="margin:4px 0 0 18px; padding:0;">${tips.map(t => `<li style="margin:3px 0;">${t}</li>`).join('')}</ul></div>`;
+}
+
+function ctxTableHtml(c, compact) {
+  const rows = (c.systems || []).map(s => {
+    const st = CTX_STATUS[s.status] || CTX_STATUS.unknown;
+    return `<tr style="border-top:1px solid var(--border);">
+      <td style="padding:5px 6px; font-weight:600;">${escapeHtml(s.label)}</td>
+      <td style="padding:5px 6px; text-align:right;">${fmtTok(s.minimum)}</td>
+      ${compact ? '' : `<td style="padding:5px 6px; text-align:right;">${fmtTok(s.recommended)}</td>`}
+      <td style="padding:5px 6px; color:${st.color}; white-space:nowrap;">${st.icon} ${st.label}</td>
+      ${compact ? '' : `<td style="padding:5px 6px; color:var(--muted);">${escapeHtml(s.message)}</td>`}
+    </tr>`;
+  }).join('');
+  return `<table style="width:100%; border-collapse:collapse; font-size:12px;">
+    <tr style="color:var(--muted); text-align:left;"><th style="padding:4px 6px;">System</th><th style="padding:4px 6px; text-align:right;">Minimum</th>${compact ? '' : '<th style="padding:4px 6px; text-align:right;">Recommended</th>'}<th style="padding:4px 6px;">Your setup</th>${compact ? '' : '<th style="padding:4px 6px;">Details</th>'}</tr>
+    ${rows}</table>`;
+}
+
+async function refreshContextCheck(probe) {
+  const tbl = document.getElementById('ctx-check-table');
+  if (probe && tbl) document.getElementById('ctx-check-local').textContent = '⏳ Loading the local model to read its context size...';
+  try {
+    ctxCheck = await api('/api/context/check' + (probe ? '?probe=1' : ''));
+  } catch (e) {
+    return;
+  }
+  if (tbl) {
+    document.getElementById('ctx-check-local').innerHTML = ctxLocalLine(ctxCheck);
+    tbl.innerHTML = ctxTableHtml(ctxCheck, false);
+    document.getElementById('ctx-check-help').innerHTML = ctxHelpHtml(ctxCheck);
+  }
+  updateChatContextBanner();
+}
+
+function currentChatSystem() {
+  if (document.getElementById('chat-dm-mode')?.checked) return document.getElementById('chat-dm-system').value;
+  if (document.getElementById('chat-dcc-mode')?.checked) return 'dcc';
+  if (document.getElementById('chat-sw5e-mode')?.checked) return 'sw5e';
+  if (document.getElementById('chat-dnd5e-mode')?.checked) return 'dnd5e';
+  return '';
+}
+
+function updateChatContextBanner() {
+  const el = document.getElementById('chat-context-warning');
+  if (!el) return;
+  const sys = currentChatSystem();
+  const s = ctxCheck && sys ? (ctxCheck.systems || []).find(x => x.system === sys) : null;
+  if (!s || !['too_small', 'tight', 'no_ai', 'unknown'].includes(s.status)) { el.style.display = 'none'; return; }
+  const st = CTX_STATUS[s.status];
+  el.style.display = '';
+  el.style.background = st.bg;
+  el.style.border = `1px solid ${st.color}`;
+  el.style.color = st.color;
+  el.innerHTML = `${st.icon} <b>${escapeHtml(s.label)} needs at least ${fmtTok(s.minimum)} tokens of context.</b> ${escapeHtml(s.message)}
+    <a href="#" style="color:#7dd3fc; margin-left:6px;" onclick="switchTab('models', document.querySelector('nav button:last-child')); document.getElementById('ctx-check-card').scrollIntoView({block:'start'}); return false;">How to fix →</a>`;
+}
+
+function wizardSelectedMode() {
+  let mode = 'hybrid';
+  document.querySelectorAll('input[name="wiz-mode"]').forEach(r => { if (r.checked) mode = r.value; });
+  return mode;
+}
+
+async function refreshWizardContext(probe) {
+  const body = document.getElementById('wiz-context-body');
+  if (!body) return;
+  const mode = wizardSelectedMode();
+  const hasKey = ['wiz-gemini-key', 'wiz-openai-key', 'wiz-anthropic-key'].some(id => (document.getElementById(id)?.value || '').trim());
+  if (probe) body.textContent = '⏳ Loading the local model to read its context size...';
+  let c;
+  try {
+    c = await api(`/api/context/check?mode=${mode}&cloud_ok=${hasKey ? 1 : 0}${probe ? '&probe=1' : ''}`);
+  } catch (e) { return; }
+  body.innerHTML = `<div style="margin-bottom:6px;">${ctxLocalLine(c)}</div>${ctxTableHtml(c, true)}<div style="margin-top:6px;">${ctxHelpHtml(c)}</div>`;
+}
+
+let _wizCtxTimer = null;
+function refreshWizardContextSoon() {
+  clearTimeout(_wizCtxTimer);
+  _wizCtxTimer = setTimeout(() => refreshWizardContext(false), 400);
 }
 
 // ============================================================================
@@ -4330,8 +4560,28 @@ async function checkForAppUpdates() {
 async function applyAppUpdate() {
   if (!pendingUpdateInfo || !pendingUpdateInfo.download_url) return;
   const box = document.getElementById('update-status-box');
-  box.innerHTML = '⏳ Downloading installer update from GitHub... Please wait, the app will restart automatically.';
-  const res = await api('/api/update/apply', 'POST', { mode: 'release' });
+  box.innerHTML = '⏳ Starting download from GitHub...';
+  const poll = setInterval(async () => {
+    try {
+      const p = await api('/api/update/progress');
+      if (p.stage === 'downloading') {
+        const mb = n => (n / 1048576).toFixed(1);
+        const pct = p.total ? Math.floor(100 * p.done / p.total) : 0;
+        box.innerHTML = `⏳ Downloading update: ${mb(p.done)}${p.total ? ` / ${mb(p.total)} MB (${pct}%)` : ' MB'}
+          <div style="height:6px; background:#1e293b; border-radius:3px; margin-top:6px;"><div style="height:6px; width:${pct}%; background:#38bdf8; border-radius:3px;"></div></div>`;
+      } else if (p.stage === 'verifying' || p.stage === 'installing') {
+        box.innerHTML = `⏳ ${escapeHtml(p.message)}`;
+      }
+    } catch (e) {}
+  }, 500);
+  let res;
+  try {
+    res = await api('/api/update/apply', 'POST', { mode: 'release' });
+  } catch (e) {
+    res = { ok: false, error: e.message };
+  } finally {
+    clearInterval(poll);
+  }
   if (res.ok) {
     box.innerHTML = `<span style="color:#6ee7b7;">✅ ${escapeHtml(res.message)}</span>`;
   } else {
@@ -4611,6 +4861,24 @@ class AIHubHandler(BaseHTTPRequestHandler):
             })
             return
 
+        if path == "/api/context/check":
+            qs = urllib.parse.parse_qs(parsed.query)
+            q1 = lambda k: (qs.get(k) or [None])[0]
+            probe = q1("probe") == "1"
+            if probe:
+                context_budget.forget_local_context()
+            self._send_json(context_check(
+                probe=probe,
+                mode=q1("mode"),
+                cloud_first=None if q1("cloud_first") is None else q1("cloud_first") == "1",
+                cloud_ok=None if q1("cloud_ok") is None else q1("cloud_ok") == "1",
+            ))
+            return
+
+        if path == "/api/update/progress":
+            self._send_json(updater.get_update_progress())
+            return
+
         if path == "/api/update/check":
             cfg = load_config()
             self._send_json(updater.check_for_updates(cfg.get("github_token", "")))
@@ -4668,6 +4936,7 @@ class AIHubHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/chat":
+                context_budget.clear_notice()
                 res = handle_agent_chat(
                     body.get("message", ""),
                     body.get("history", []),
@@ -4681,6 +4950,9 @@ class AIHubHandler(BaseHTTPRequestHandler):
                     dnd5e_mode=bool(body.get("dnd5e_mode", False)),
                     dnd5e_character=body.get("dnd5e_character")
                 )
+                notice = context_budget.pop_notice()
+                if notice["text"] and isinstance(res, dict):
+                    res["context_notice"] = notice
                 self._send_json(res)
                 return
 

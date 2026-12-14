@@ -5,7 +5,7 @@
 [Setup]
 AppId={{8D4F2E1A-9C3B-4B7E-A2D1-6E5F4C3B2A10}
 AppName=TTRPG AI Hub
-AppVersion=1.2.0
+AppVersion=1.2.1
 DefaultDirName={localappdata}\Programs\TTRPG_AI_Hub
 DefaultGroupName=TTRPG AI Hub
 OutputDir=dist
@@ -28,3 +28,5 @@ Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription
 
 [Run]
 Filename: "{app}\TTRPG_AI_Hub.exe"; Description: "Launch TTRPG AI Hub"; Flags: nowait postinstall skipifsilent
+; In-app updates run silently: reopen the app when they finish.
+Filename: "{app}\TTRPG_AI_Hub.exe"; Flags: nowait; Check: WizardSilent
