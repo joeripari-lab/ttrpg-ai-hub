@@ -21,8 +21,10 @@ It runs on **Local**, **Cloud**, or **Hybrid** AI.
   - **SW5e:** Character Sheet + Starship Sheet (`sw5e_engine.py`).
   - **D&D 5e:** 3-page Character Sheet with spellcasting (`dnd5e_engine.py`), with optional portrait.
 - **🗺️ Campaign Organizer**
-  - Tracks Hubs (floors), Nodes, Beats, and the NPCs/monsters/loot bound to them, synced two ways between Markdown (`campaign_vault/`) and SQLite (`campaign_ops.db`).
-  - Import a campaign outline from a Markdown file, and export a Session Runbook.
+  - Tracks Hubs (floors), Nodes, Beats, and the NPCs/monsters/loot bound to them in SQLite (`campaign_ops.db`), with Markdown notes written to `campaign_vault/`.
+  - **📥 Import Campaign:** copy the built-in LLM prompt into ChatGPT, Claude or Gemini with your notes. It converts them to the app's import format, lists what's missing, and offers to help fill the gaps. Paste the reply back to preview it (counts, problems, missing items) and import it, updating or replacing matching floors. The format is read directly, with no AI and no context limits (`campaign_import.py`).
+  - Items still missing required info show a ⚠️ **needs info** badge (ℹ️ for recommended extras).
+  - Export a Session Runbook.
 - **🧙 Setup Wizard** with three compute modes:
   - **🏠 Local:** fully offline via Ollama (e.g. `qwen2.5:7b`) or LM Studio.
   - **☁️ Cloud:** Google Gemini, OpenAI, or Anthropic Claude. No GPU needed.
@@ -83,6 +85,7 @@ To unlock rulebook-cited answers for a system, add your own PDFs through the **S
 | `rules_rag.py` | Rulebook PDF indexer and SQLite FTS5 retrieval for the DM Companion |
 | `updater.py` | In-app GitHub Releases updater (SHA-256 verified) + silent Inno Setup upgrade |
 | `dcc_engine.py`, `sw5e_engine.py`, `dnd5e_engine.py` | Rules calculations and fillable PDF exporters |
-| `campaign_engine.py`, `campaign_dcc.py`, `campaign_rulesets.py` | Campaign Organizer, beat-entity bindings, Markdown import, and vault sync |
+| `campaign_engine.py`, `campaign_dcc.py`, `campaign_rulesets.py` | Campaign Organizer, beat-entity bindings, AI Markdown import, and vault notes |
+| `campaign_import.py` | Campaign import format: parser, gap check, preview/apply, and the copy-paste LLM prompt |
 | `dcc_assets/`, `sw5e_assets/`, `dnd5e_assets/` | Fillable PDF templates, field maps, and system guides |
 | `build_installer.py`, `installer.iss` | PyInstaller and Inno Setup 6 build scripts |

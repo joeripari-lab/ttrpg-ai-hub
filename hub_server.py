@@ -35,6 +35,7 @@ import party_tracker
 import tracker_ui
 import updater
 import context_budget
+import campaign_import
 
 # ============================================================================
 # PATHS & CONFIGURATION
@@ -1443,7 +1444,7 @@ INDEX_HTML = r"""<!DOCTYPE html>
         <div>
           <h3 style="margin:0; color:#fde68a;">🗺️ Multi-System Campaign Organizer (DCC • D&amp;D 5e • SW5e)</h3>
           <div style="font-size:12px; color:var(--muted); margin-top:4px;">
-            Two-way synced with <code id="camp-vault-path-label">campaign_vault/</code> &amp; <code>campaign_ops.db</code>. Switch rulesets to manage Hubs, Nodes, Beats, Entities, and Loot.
+            Saved in <code>campaign_ops.db</code>, with Markdown notes written to <code id="camp-vault-path-label">campaign_vault/</code>. Switch rulesets to manage Hubs, Nodes, Beats, Entities, and Loot.
           </div>
         </div>
         <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
@@ -1452,13 +1453,37 @@ INDEX_HTML = r"""<!DOCTYPE html>
             <option value="dnd5e">🐉 D&amp;D 5e CampaignOps</option>
             <option value="sw5e">🚀 SW5e CampaignOps</option>
           </select>
-          <input type="file" id="camp-md-file" accept=".md,.txt" onchange="uploadCampaignMarkdown()" style="width:auto; padding:5px 8px; font-size:11px;">
+          <button class="btn" style="background:#f59e0b; color:#1c1917; font-weight:700;" onclick="toggleCampImport()">📥 Import Campaign</button>
           <button class="btn secondary" onclick="scanVaultSourceDocs()" title="Ingest all .md files in campaign_vault/source_docs">📂 Scan Vault</button>
           <button class="btn amber" onclick="exportSessionRunbookNow()">📘 Export Runbook</button>
           <button class="btn secondary" style="border-color:var(--red); color:#fca5a5;" onclick="clearCampaignNow()" title="Clear hubs, nodes, beats, entities, and floor layouts to start fresh">🧹 Clear Campaign</button>
         </div>
       </div>
       <div id="camp-status" style="font-size:12px; color:#6ee7b7; margin-top:6px;"></div>
+    </div>
+
+    <!-- CAMPAIGN IMPORT (fixed format, read without AI) -->
+    <div class="card" id="camp-import-card" style="display:none; margin-bottom:14px; border-color:#f59e0b;">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <h3 style="margin:0; color:#fde68a;">📥 Import Campaign — <span id="camp-import-system">DCC</span></h3>
+        <button class="btn secondary" style="padding:3px 9px; font-size:11px;" onclick="toggleCampImport()">✖ Close</button>
+      </div>
+      <ol style="font-size:12px; color:var(--muted); margin:8px 0 10px 18px; padding:0; line-height:1.6;">
+        <li><b>Copy the LLM prompt</b> and paste it into ChatGPT, Claude or Gemini, followed by your campaign notes.</li>
+        <li>It converts your notes, lists what's <b>missing</b>, and asks if you'd like help filling the gaps. Answer, or skip.</li>
+        <li><b>Paste the file it gives back</b> below (or choose the saved <code>.md</code>), then <b>Preview</b> and <b>Import</b>. The app reads this format directly: no AI, no context limits.</li>
+      </ol>
+      <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
+        <button class="btn" style="padding:6px 12px; font-size:12px;" onclick="copyCampImportPrompt()">📋 Copy LLM Prompt</button>
+        <button class="btn secondary" style="padding:6px 12px; font-size:12px;" onclick="downloadCampImportPrompt()">⬇️ Download Prompt (.md)</button>
+        <span id="camp-import-prompt-status" style="font-size:11px; color:#6ee7b7; align-self:center;"></span>
+      </div>
+      <textarea id="camp-import-text" rows="9" placeholder="Paste the LLM's reply (or just the file) here. It starts with &lt;!-- TTRPG-HUB-IMPORT v1 --&gt;" style="width:100%; font-family:Consolas, monospace; font-size:12px;"></textarea>
+      <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:8px;">
+        <input type="file" id="camp-md-file" accept=".md,.txt" onchange="loadCampImportFile()" style="width:auto; padding:5px 8px; font-size:11px;">
+        <button class="btn amber" style="padding:6px 12px; font-size:12px;" onclick="previewCampImport()">🔍 Preview</button>
+      </div>
+      <div id="camp-import-preview" style="margin-top:10px; font-size:12px;"></div>
     </div>
 
     <!-- PARTY ROSTER (always visible on the Campaign Organizer) -->
@@ -1875,7 +1900,7 @@ INDEX_HTML = r"""<!DOCTYPE html>
     <div class="card" style="margin-top:14px; border-color:#38bdf8;">
       <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
         <h3 style="margin:0; color:#7dd3fc;">🔄 App Updates (GitHub)</h3>
-        <span class="badge" id="app-version-badge">v1.2.1</span>
+        <span class="badge" id="app-version-badge">v1.3.0</span>
       </div>
       <p style="font-size:12px; color:var(--muted); margin:6px 0 10px 0;">
         Check <code>joeripari-lab/ttrpg-ai-hub</code> for new releases and install updates in-place without manually re-downloading or losing your saved characters, rules, or settings.
@@ -3440,6 +3465,9 @@ async function switchCampaignSystem() {
   activeNodeId = '';
   activeBeatId = '';
   applyCampSystemLabels();
+  const impSys = document.getElementById('camp-import-system');
+  if (impSys) impSys.textContent = ({dcc: 'DCC', dnd5e: 'D&D 5e', sw5e: 'SW5e'})[activeCampSystem] || activeCampSystem;
+  document.getElementById('camp-import-preview').innerHTML = '';
   await initCampaignTab();
 }
 
@@ -3572,7 +3600,7 @@ function renderCampaignWorkspace() {
   treeEl.innerHTML = '';
 
   if (!campTree.hubs.length) {
-    treeEl.innerHTML = '<div style="font-size:12px; color:var(--muted);">No floors yet. Upload a Markdown file above or click <b>+ Floor</b>.</div>';
+    treeEl.innerHTML = '<div style="font-size:12px; color:var(--muted);">No floors yet. Click <b>📥 Import Campaign</b> above, or <b>+ Floor</b>.</div>';
   }
 
   campTree.hubs.forEach(h => {
@@ -3580,14 +3608,14 @@ function renderCampaignWorkspace() {
     hBox.style.cssText = `padding:8px; border-radius:8px; border:1px solid ${h.id === activeHubId ? '#f59e0b' : 'var(--border)'}; background:#0b0f19;`;
     hBox.innerHTML = `
       <div style="display:flex; justify-content:space-between; align-items:center; cursor:pointer;" onclick="activeHubId=${jsArg(h.id)}; renderCampaignWorkspace();">
-        <b style="font-size:12px; color:#fde68a;">F${escapeHtml(h.floor_number)}: ${escapeHtml(h.name)}</b>
+        <b style="font-size:12px; color:#fde68a;">F${escapeHtml(h.floor_number)}: ${escapeHtml(h.name)}${gapChip(h.id)}</b>
         <span style="font-size:10px; color:var(--muted);">⏱️ ${escapeHtml(h.collapse_timer_hours)}h</span>
       </div>`;
     const nodes = campTree.nodes.filter(n => n.hub_id === h.id);
     nodes.forEach(n => {
       const nBtn = document.createElement('div');
       nBtn.style.cssText = `margin-top:5px; padding:5px 8px; border-radius:6px; font-size:11px; cursor:pointer; background:${n.id === activeNodeId ? '#312e81' : '#111827'}; border:1px solid ${n.id === activeNodeId ? '#8b5cf6' : 'transparent'};`;
-      nBtn.textContent = `• ${n.name} [${n.minimap_marker}]`;
+      nBtn.innerHTML = `• ${escapeHtml(n.name)} [${escapeHtml(n.minimap_marker)}]${gapChip(n.id)}`;
       nBtn.onclick = (ev) => { ev.stopPropagation(); activeHubId = h.id; activeNodeId = n.id; activeBeatId = ''; renderCampaignWorkspace(); };
       hBox.appendChild(nBtn);
     });
@@ -3607,12 +3635,13 @@ function renderCampaignWorkspace() {
     metaEl.innerHTML = `Floor <b>F=${f}</b> • Marker: <b>${escapeHtml(node.minimap_marker)}</b> • Stat DC: <code>${10+f}</code> • Unopposed DC: <code>${10+2*f}</code>`;
     bodyEl.innerHTML = `<div>${escapeHtml(node.description_md || 'No description yet.').replace(/\n/g, '<br>')}</div>` +
       (node.environmental_hazards ? `<div style="margin-top:6px; color:#fca5a5;"><b>Hazards:</b> ${escapeHtml(node.environmental_hazards)}</div>` : '') +
+      gapDetails(node.id) +
       mapPropsPicker('node', node);
     actEl.style.display = 'flex';
   } else {
     titleEl.textContent = hub ? `${hub.name} (Floor ${hub.floor_number})` : 'Select or Create a Floor / Node';
     metaEl.textContent = hub ? `Collapse Timer: ${hub.collapse_timer_hours}h | Faction: ${hub.controlling_faction || 'None'}` : '';
-    bodyEl.textContent = hub?.summary_md || '';
+    bodyEl.innerHTML = `<div>${escapeHtml(hub?.summary_md || '').replace(/\n/g, '<br>')}</div>` + (hub ? gapDetails(hub.id) : '');
     actEl.style.display = 'none';
   }
 
@@ -3635,14 +3664,14 @@ function renderCampaignWorkspace() {
     div.onclick = (ev) => { if (ev.target.tagName !== 'SELECT') { activeBeatId = isSel ? '' : b.id; renderCampaignWorkspace(); } };
     div.innerHTML = `
       <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
-        <b style="font-size:12px; color:${isSel ? '#fde68a' : '#e5e7eb'};">${isSel ? '▶ ' : ''}[${escapeHtml(b.beat_type)}] ${escapeHtml(b.title)} <span style="color:#fde68a;">(${escapeHtml(b.loot_reward_tier)})</span></b>
+        <b style="font-size:12px; color:${isSel ? '#fde68a' : '#e5e7eb'};">${isSel ? '▶ ' : ''}[${escapeHtml(b.beat_type || '?')}] ${escapeHtml(b.title)}${b.loot_reward_tier ? ` <span style="color:#fde68a;">(${escapeHtml(b.loot_reward_tier)})</span>` : ''}${gapChip(b.id)}</b>
         <select style="width:auto; padding:2px 6px; font-size:11px;" onchange="updateCampBeatStatus(${jsArg(b.id)}, this.value)">
           ${['Unplayed','Active','Completed','Skipped'].map(s => `<option ${b.status===s?'selected':''}>${s}</option>`).join('')}
         </select>
       </div>
       ${b.ai_announcement_md ? `<div style="margin-top:6px; padding:6px 8px; background:#1e1b4b; border-left:3px solid #f59e0b; font-size:11px; color:#fde68a;">${escapeHtml(b.ai_announcement_md)}</div>` : ''}
       ${b.gm_notes_md ? `<div style="margin-top:5px; font-size:11px; color:var(--muted);">${escapeHtml(b.gm_notes_md)}</div>` : ''}
-      ${isSel ? mapPropsPicker('beat', b) : mapPropsSummary(b)}
+      ${isSel ? gapDetails(b.id) + mapPropsPicker('beat', b) : mapPropsSummary(b)}
     `;
     beatsEl.appendChild(div);
   });
@@ -3703,7 +3732,7 @@ function renderCampaignWorkspace() {
     card.style.cssText = 'padding:10px; background:#0b0f19; border:1px solid var(--border); border-radius:8px; font-size:12px;';
     card.innerHTML = `
       <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
-        <b style="color:#c4b5fd;">${escapeHtml(e.name)}</b>
+        <b style="color:#c4b5fd;">${escapeHtml(e.name)}${gapChip(e.id)}</b>
         <span style="font-size:10px; color:#6ee7b7;">${escapeHtml(e.entity_category)} • Lv.${escapeHtml(e.level)}</span>
       </div>
       ${statsHtml}
@@ -3869,21 +3898,149 @@ async function populateActiveNodeNow() {
   }
 }
 
-async function uploadCampaignMarkdown() {
+// ---- Campaign import (fixed format) ----
+let campImportFilename = '';
+let campImportPlan = null;
+
+function toggleCampImport() {
+  const card = document.getElementById('camp-import-card');
+  const show = card.style.display === 'none';
+  card.style.display = show ? '' : 'none';
+  document.getElementById('camp-import-system').textContent = ({dcc: 'DCC', dnd5e: 'D&D 5e', sw5e: 'SW5e'})[activeCampSystem] || activeCampSystem;
+  if (show) card.scrollIntoView({block: 'nearest'});
+}
+
+async function copyTextToClipboard(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch (e) {}
+  const ta = document.createElement('textarea');
+  ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+  document.body.appendChild(ta); ta.select();
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch (e) {}
+  ta.remove();
+  return ok;
+}
+
+async function copyCampImportPrompt() {
+  const res = await api('/api/campaign/import/prompt?system=' + encodeURIComponent(activeCampSystem));
+  const ok = await copyTextToClipboard(res.prompt);
+  document.getElementById('camp-import-prompt-status').textContent = ok
+    ? '✅ Copied. Paste it into your LLM, then add your notes at the bottom.'
+    : '⚠️ Couldn\'t reach the clipboard. Use Download instead.';
+}
+
+async function downloadCampImportPrompt() {
+  const res = await api('/api/campaign/import/prompt?system=' + encodeURIComponent(activeCampSystem));
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([res.prompt], {type: 'text/markdown'}));
+  a.download = res.filename;
+  document.body.appendChild(a); a.click(); a.remove();
+  document.getElementById('camp-import-prompt-status').textContent = `✅ Saved ${res.filename}`;
+}
+
+async function loadCampImportFile() {
   const inp = document.getElementById('camp-md-file');
   if (!inp.files || !inp.files.length) return;
-  const file = inp.files[0];
-  const content = await file.text();
-  const stEl = document.getElementById('camp-status');
-  stEl.textContent = `⏳ Ingesting ${file.name} (${activeCampSystem.toUpperCase()})...`;
-  const res = await api('/api/campaign/ingest', 'POST', { filename: file.name, content, campaign_system: activeCampSystem });
+  campImportFilename = inp.files[0].name;
+  document.getElementById('camp-import-text').value = await inp.files[0].text();
+  inp.value = '';
+  previewCampImport();
+}
+
+function campGapList(items, color) {
+  return `<ul style="margin:4px 0 0 18px; padding:0; color:${color};">${items.map(g =>
+    `<li style="margin:2px 0;"><span style="color:#e2e8f0;">${escapeHtml(g.where)}</span>: ${escapeHtml(g.missing.join(', '))}</li>`).join('')}</ul>`;
+}
+
+async function previewCampImport() {
+  const text = document.getElementById('camp-import-text').value;
+  const box = document.getElementById('camp-import-preview');
+  if (!text.trim()) { box.innerHTML = '<span style="color:var(--muted);">Paste a file first.</span>'; return; }
+  const p = await api('/api/campaign/import/preview', 'POST', {content: text, campaign_system: activeCampSystem});
+  campImportPlan = p;
+  if (!p.structured) {
+    box.innerHTML = `<div style="padding:8px 10px; border:1px solid #f59e0b; border-radius:6px; background:rgba(245,158,11,0.08);">
+      <b style="color:#fde68a;">This isn't in the import format.</b> The easiest fix: click <b>📋 Copy LLM Prompt</b>, paste it into your LLM with these notes, and paste its reply here.
+      <div style="margin-top:8px;"><button class="btn secondary" style="padding:4px 10px; font-size:11px;" onclick="aiIngestCampImport()">🤖 Let the app's AI read it instead</button>
+      <span style="color:var(--muted); font-size:11px;">Slower and less reliable, and it needs a model with a big context (see Models &amp; Settings → Context Size Check).</span></div></div>`;
+    return;
+  }
+  const c = p.counts;
+  const existing = (p.floors || []).filter(f => campTree.hubs.some(h => h.name.toLowerCase() === f.name.toLowerCase())).map(f => f.name);
+  const outline = (p.floors || []).map(f => `<li><b>${escapeHtml(f.name)}</b> (F${f.floor_number})<ul style="margin:2px 0 4px 16px; padding:0;">${f.nodes.map(n =>
+    `<li>${escapeHtml(n.name)} <span style="color:var(--muted);">· ${n.beats.length} beat(s) · ${n.entities.reduce((a, e) => a + e.count, 0)} entit${n.entities.reduce((a, e) => a + e.count, 0) === 1 ? 'y' : 'ies'}${n.props ? ' · 🧱 ' + Object.values(n.props).reduce((a, b) => a + b, 0) + ' prop(s)' : ''}</span></li>`).join('')}</ul></li>`).join('');
+  let html = `<div style="color:#e2e8f0;"><b>Found:</b> ${c.floors} floor(s), ${c.nodes} node(s), ${c.beats} beat(s), ${c.entities} entit${c.entities === 1 ? 'y' : 'ies'}.</div>
+    <details style="margin-top:4px;"><summary style="cursor:pointer; color:#7dd3fc;">Show outline</summary><ul style="margin:4px 0 0 18px; padding:0;">${outline}</ul></details>`;
+  if (p.errors.length) html += `<div style="margin-top:8px; color:#fca5a5;"><b>⛔ Can't import yet:</b><ul style="margin:4px 0 0 18px; padding:0;">${p.errors.map(e => `<li>${escapeHtml(e)}</li>`).join('')}</ul></div>`;
+  if (p.suggested_fields) html += `<div style="margin-top:8px; color:#c4b5fd;">✨ ${p.suggested_fields} value(s) were filled in by your LLM (marked <code>&lt;!-- suggested --&gt;</code>). Worth a read before game night.</div>`;
+  if (p.problems.length) html += `<div style="margin-top:8px; color:#fde68a;"><b>⚠️ Problems to check (${p.problems.length}):</b><ul style="margin:4px 0 0 18px; padding:0;">${p.problems.map(e => `<li>${escapeHtml(e)}</li>`).join('')}</ul></div>`;
+  const req = p.gaps.required, rec = p.gaps.recommended;
+  html += req.length
+    ? `<div style="margin-top:8px;"><b style="color:#fca5a5;">Missing, required (${req.length}):</b> these import as blank with a ⚠️ badge so you can fill them in later.${campGapList(req, '#fca5a5')}</div>`
+    : `<div style="margin-top:8px; color:#6ee7b7;">✅ Nothing required is missing.</div>`;
+  if (rec.length) html += `<details style="margin-top:6px;"><summary style="cursor:pointer; color:var(--muted);">Recommended, not blocking (${rec.length})</summary>${campGapList(rec, 'var(--muted)')}</details>`;
+  if (p.ok) {
+    html += `<div style="margin-top:10px; padding:8px 10px; border:1px solid var(--border); border-radius:6px; background:#0b0f19;">
+      ${existing.length ? `<div style="margin-bottom:6px; color:#fde68a;">Already in the Organizer: ${existing.map(escapeHtml).join(', ')}</div>` : ''}
+      <label style="display:flex; gap:6px; align-items:center; margin:2px 0; font-size:12px; cursor:pointer;"><input type="radio" name="camp-import-mode" value="merge" checked style="width:auto;"> <b>Update</b>: add new items and update ones with the same names. Keeps everything else.</label>
+      <label style="display:flex; gap:6px; align-items:center; margin:2px 0; font-size:12px; cursor:pointer;"><input type="radio" name="camp-import-mode" value="replace" style="width:auto;"> <b>Replace</b>: remove these floors' old nodes, beats and entities first, then import.</label>
+      <button class="btn" style="margin-top:8px; background:#10b981; color:#042f2e; font-weight:700;" onclick="applyCampImport()">✅ Import</button>
+    </div>`;
+  }
+  box.innerHTML = html;
+}
+
+async function applyCampImport() {
+  const mode = document.querySelector('input[name="camp-import-mode"]:checked')?.value || 'merge';
+  if (mode === 'replace' && !confirm('Replace removes the old nodes, beats and entities of the floors in this file (including any HP or notes changed during play). Continue?')) return;
+  const box = document.getElementById('camp-import-preview');
+  const res = await api('/api/campaign/import/apply', 'POST', {
+    content: document.getElementById('camp-import-text').value, campaign_system: activeCampSystem,
+    mode, filename: campImportFilename,
+  });
+  if (!res.ok) { box.innerHTML = `<span style="color:#fca5a5;">❌ ${escapeHtml(res.error || 'Import failed.')}</span>`; return; }
+  campTree = res.tree;
+  const c = res.counts;
+  const firstHub = campTree.hubs.find(h => (campImportPlan?.floors || []).some(f => f.name.toLowerCase() === h.name.toLowerCase()));
+  if (firstHub) { activeHubId = firstHub.id; activeNodeId = ''; activeBeatId = ''; }
+  renderCampaignWorkspace();
+  box.innerHTML = `<span style="color:#6ee7b7;">✅ Imported ${c.floors} floor(s), ${c.nodes} node(s), ${c.beats} beat(s), ${c.entities} entities${c.replaced_floors ? ` (replaced ${c.replaced_floors} floor(s))` : ''}. Items still missing something show a ⚠️ badge.${res.saved_as ? ` Saved to the vault as <code>${escapeHtml(res.saved_as)}</code>.` : ''}</span>`;
+  document.getElementById('camp-status').textContent = `✅ Imported ${c.nodes} node(s) and ${c.beats} beat(s).`;
+}
+
+async function aiIngestCampImport() {
+  const box = document.getElementById('camp-import-preview');
+  box.innerHTML = '⏳ The app\'s AI is reading your notes. This can take a while...';
+  const res = await api('/api/campaign/ingest', 'POST', {filename: campImportFilename || 'campaign_notes.md', content: document.getElementById('camp-import-text').value, campaign_system: activeCampSystem});
   if (res.ok) {
     campTree = res.tree;
     if (campTree.hubs.length && !activeHubId) activeHubId = campTree.hubs[0].id;
-    if (campTree.nodes.length && !activeNodeId) activeNodeId = campTree.nodes[0].id;
     renderCampaignWorkspace();
-    stEl.textContent = `✅ Ingested ${file.name}: ${res.counts.hubs} hubs, ${res.counts.nodes} nodes, ${res.counts.beats} beats, ${res.counts.entities} entities.`;
+    box.innerHTML = `<span style="color:#6ee7b7;">✅ AI import: ${res.counts.hubs} floor(s), ${res.counts.nodes} node(s), ${res.counts.beats} beat(s), ${res.counts.entities} entities. Check them over: AI imports can miss or merge things.</span>`;
+  } else {
+    box.innerHTML = `<span style="color:#fca5a5;">❌ ${escapeHtml(res.error || 'AI import failed.')}</span>`;
   }
+}
+
+// "Needs info" badge for an item (gaps from the same checklist the import uses)
+function gapChip(id) {
+  const g = (campTree.gaps || {})[id];
+  if (!g) return '';
+  const req = g.required || [], rec = g.recommended || [];
+  if (!req.length && !rec.length) return '';
+  const tip = (req.length ? 'Needs: ' + req.join(', ') : '') + (req.length && rec.length ? '\n' : '') + (rec.length ? 'Recommended: ' + rec.join(', ') : '');
+  return req.length
+    ? `<span title="${escapeHtml(tip)}" style="margin-left:5px; font-size:10px; padding:1px 6px; border-radius:9px; border:1px solid #ef4444; color:#fca5a5; white-space:nowrap;">⚠️ needs info</span>`
+    : `<span title="${escapeHtml(tip)}" style="margin-left:5px; font-size:10px; padding:1px 6px; border-radius:9px; border:1px solid #475569; color:#94a3b8; white-space:nowrap;">ℹ️ ${rec.length}</span>`;
+}
+
+function gapDetails(id) {
+  const g = (campTree.gaps || {})[id];
+  if (!g || (!g.required.length && !g.recommended.length)) return '';
+  return `<div style="margin-top:8px; padding:6px 9px; border:1px dashed ${g.required.length ? '#ef4444' : '#475569'}; border-radius:6px; font-size:11px;">
+    ${g.required.length ? `<div style="color:#fca5a5;">⚠️ <b>Needs:</b> ${escapeHtml(g.required.join(', '))}</div>` : ''}
+    ${g.recommended.length ? `<div style="color:var(--muted);">ℹ️ <b>Recommended:</b> ${escapeHtml(g.recommended.join(', '))}</div>` : ''}
+  </div>`;
 }
 
 async function scanVaultSourceDocs() {
@@ -4861,6 +5018,13 @@ class AIHubHandler(BaseHTTPRequestHandler):
             })
             return
 
+        if path == "/api/campaign/import/prompt":
+            qs = urllib.parse.parse_qs(parsed.query)
+            sys_key = (qs.get("system") or ["dcc"])[0]
+            self._send_json({"ok": True, "system": sys_key, "prompt": campaign_import.build_llm_prompt(sys_key),
+                             "filename": f"campaign_import_prompt_{sys_key}.md"})
+            return
+
         if path == "/api/context/check":
             qs = urllib.parse.parse_qs(parsed.query)
             q1 = lambda k: (qs.get(k) or [None])[0]
@@ -5071,6 +5235,28 @@ class AIHubHandler(BaseHTTPRequestHandler):
                 self._send_json({"ok": ok, "tree": campaign_engine.get_campaign_tree(body.get("campaign_system", ""))})
                 return
 
+            if path == "/api/campaign/import/preview":
+                plan = campaign_import.build_plan(body.get("content", ""), body.get("campaign_system", "dcc"))
+                self._send_json(plan)
+                return
+
+            if path == "/api/campaign/import/apply":
+                content = body.get("content", "")
+                res = campaign_import.apply_import(content, body.get("campaign_system", "dcc"), body.get("mode", "merge"))
+                if res.get("ok"):
+                    # Keep the file in the vault so Scan Vault can re-import it later.
+                    fname = os.path.basename(body.get("filename") or "") or f"campaign_import_{datetime.now():%Y%m%d_%H%M%S}.md"
+                    if not fname.lower().endswith(".md"):
+                        fname += ".md"
+                    try:
+                        (campaign_engine.VAULT_SOURCE_DIR / fname).write_text(campaign_import.extract_import_block(content), encoding="utf-8")
+                        res["saved_as"] = fname
+                    except Exception:
+                        pass
+                    res.pop("plan", None)
+                self._send_json(res)
+                return
+
             if path == "/api/campaign/ingest":
                 res = campaign_engine.ingest_markdown(
                     body.get("filename", "campaign_notes.md"),
@@ -5085,7 +5271,11 @@ class AIHubHandler(BaseHTTPRequestHandler):
                 sys_key = body.get("campaign_system", "dcc")
                 results = []
                 for p in sorted(campaign_engine.VAULT_SOURCE_DIR.glob("*.md")):
-                    results.append(campaign_engine.ingest_markdown(p.name, p.read_text(encoding="utf-8"), call_local_llm, system=sys_key))
+                    txt = p.read_text(encoding="utf-8")
+                    if campaign_import.looks_like_import_format(txt):
+                        results.append(campaign_import.apply_import(txt, sys_key, "merge"))
+                    else:
+                        results.append(campaign_engine.ingest_markdown(p.name, txt, call_local_llm, system=sys_key))
                 self._send_json({"ok": True, "processed": len(results), "tree": campaign_engine.get_campaign_tree(sys_key)})
                 return
 

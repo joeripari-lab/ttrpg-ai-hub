@@ -208,7 +208,7 @@ def get_campaign_tree(system: str = "") -> Dict[str, Any]:
             beats = [_with_map_props(dict(r)) for r in conn.execute("SELECT * FROM session_beats ORDER BY sequence_order ASC, title ASC").fetchall()]
             entities = [_row_to_entity(r) for r in conn.execute("SELECT * FROM entities ORDER BY name ASC").fetchall()]
         source_files = sorted([p.name for p in VAULT_SOURCE_DIR.glob("*.md")])
-        return {
+        tree = {
             "system": system or "all",
             "hubs": hubs,
             "nodes": nodes,
@@ -216,6 +216,12 @@ def get_campaign_tree(system: str = "") -> Dict[str, Any]:
             "entities": entities,
             "source_files": source_files,
         }
+        try:
+            import campaign_import  # local import: campaign_import uses this module to write imports
+            tree["gaps"] = campaign_import.tree_gaps(tree)
+        except Exception:
+            tree["gaps"] = {}
+        return tree
     finally:
         conn.close()
 
@@ -471,6 +477,23 @@ def update_entity_live(entity_id: str, updates: Dict[str, Any]) -> Optional[Dict
     finally:
         conn.close()
     return upsert_entity(ent, append_note=note)
+
+
+def delete_hub_tree(hub_id: str) -> bool:
+    """Remove a floor with its nodes, beats and the entities placed in them (used by Replace on import)."""
+    conn = _get_conn()
+    try:
+        if not conn.execute("SELECT 1 FROM macro_hubs WHERE id=?", (hub_id,)).fetchone():
+            return False
+        node_ids = [r[0] for r in conn.execute("SELECT id FROM micro_nodes WHERE hub_id=?", (hub_id,)).fetchall()]
+        if node_ids:
+            qn = ",".join("?" for _ in node_ids)
+            conn.execute(f"DELETE FROM entities WHERE current_node_id IN ({qn}) OR home_node_id IN ({qn})", node_ids + node_ids)
+        conn.execute("DELETE FROM macro_hubs WHERE id=?", (hub_id,))  # nodes and beats cascade
+        conn.commit()
+        return True
+    finally:
+        conn.close()
 
 
 def delete_item(table: str, item_id: str) -> bool:
