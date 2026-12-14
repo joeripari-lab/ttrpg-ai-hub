@@ -997,15 +997,15 @@ def _generate_cave_system(p: Dict[str, Any], inv: Dict[str, int], avail: Dict[st
     _try_place(placements, avail, "2x2_cave_turn", 10, 14, 90, label="Cave Bend N")
     _try_place(placements, avail, "2x4_cave_straight", 10, 10, 90, label="Ascent")
     _try_place(placements, avail, "2x2_cave_turn", 10, 8, 270, label="Cave Bend E")
-    _try_place(placements, avail, "2x6_cave_straight", 12, 8, 0, label="Lava Tube")
+    _try_place(placements, avail, "2x4_cave_straight", 12, 8, 0, label="Lava Tube")
 
     # Side 4x4 Cave Chamber alcove off North
-    _try_place(placements, avail, "2x2_t_junction", 18, 8, 0, label="Fissure Fork")
+    _try_place(placements, avail, "2x2_t_junction", 16, 8, 0, label="Fissure Fork")
     if _try_place(placements, avail, "4x4_cave_chamber", 16, 4, 0, label="Hidden Grotto"):
         _place_notch_doors(placements, avail, placements[-1], label="Grotto Throat")
 
     # Wide 4x4 Cave Turn -> Boss Cavern / Arena
-    _try_place(placements, avail, "2x4_cave_straight", 20, 8, 0, label="Deep Tunnel")
+    _try_place(placements, avail, "2x6_cave_straight", 18, 8, 0, label="Deep Tunnel")
     if _try_place(placements, avail, "6x6_cave_cavern", 24, 6, 90, label="Subterranean Lair"):
         _place_notch_doors(placements, avail, placements[-1], label="Lair Entry")
     if p.get("arena_type", "std") in ("std", "mega"):
