@@ -1,6 +1,6 @@
 # Dungeon Crawler Carl TTRPG — Stats & Combat Rules Reference
 
-A working summary of how character stats and combat work in the *Dungeon Crawler Carl Roleplaying Game* (Renegade Game Studios, Core Rulebook). Page numbers refer to the Core Rulebook's printed page numbers, so you can check the full text. This is a paraphrased reference, not a substitute for the book.
+A working summary of how character stats and combat work in the *Dungeon Crawler Carl Roleplaying Game* (Renegade Game Studios). Bare page numbers (p58) refer to the **Core Rulebook**'s printed pages. The Starter Set books are cited by name: **RfS** = *Rules for Survival*, **C&C** = *Crawlers & Customization*, **GMT** = *Game Master's Campaign Toolkit*, **Atlas** = *Atlas: Tutorial Floors*. This is a paraphrased reference, not a substitute for the books.
 
 Used by the app in two places: the **DCC Session 0** chat assistant reads this file, and the character sheet math follows the formulas in sections 1–3.
 
@@ -104,6 +104,21 @@ Each skill's **Check Type** is one of:
 - **Passive:** never rolled.
 - **Unopposed** or **Opposed:** see each skill's entry.
 
+**Extra creation details (C&C p4–19):**
+- **Background tables:** Childhood (Table 1), Adolescence (Table 2), Career (Table 3) and Hobby (Table 4), 12 entries each, every entry listing 3 Skills with their Stat (C&C p8–9). Roll 1d12 or choose.
+- **Animal crawler:** with GM approval, one crawler can be an Earth animal. It gives up its starting AI Favor, uses the animal background tables instead (Youth, Training, Adult, Quirk; C&C p10–11), starts with Slice Attack 3 instead of Unarmed Combat, and is Size 1–5 by species.
+- **Crawler name and number:** "Crawler <first name>", plus extra letters of a surname if needed. The number is first come, first served (pick 500,000–12,900,000 to avoid novel characters).
+- **Parties:** crawlers who enter together are auto-grouped. They share experience, see each other on the map, and can message each other by thought.
+- **Hand-to-hand option:** comes with a "New Achievement!" and a Bronze Weapon Box holding a weapon with a built-in drawback (C&C p13).
+- **Starting stuff (Step 10):**
+  - the clothes they're wearing;
+  - one weapon for their starting combat Skill (or none, if going hand-to-hand);
+  - one interesting or useful item;
+  - some "weird stuff."
+  - A unique weapon is recorded as the closest listed weapon, e.g. "Tire Iron (Club)" or "Boffer sword (Longsword, d4 base die)".
+- **Popularity:** none at creation. It starts on the Second Floor.
+- **Weapon base damage:** every weapon is its die + Stat mod. Examples: Club 1d6+Str, Improvised Weapons 1d4+Str, Dagger 1d4, Axe 1d6+Str, Warhammer 1d10+Str (two-handed). Rank 5 adds another base die (C&C p23–26).
+
 Third Floor (Level 10) crawlers, Races, and Classes are covered on p115+ (not summarized here).
 
 ---
@@ -123,6 +138,10 @@ Third Floor (Level 10) crawlers, Races, and Classes are covered on p115+ (not su
 | Opposed (someone resists you) | 10 + their relevant Stat mod + F |
 | Unopposed (the dungeon itself) | 10 + 2F |
 | Stat Check (no skill added) | 10 + F |
+
+**Help (non-combat, RfS p19):** aid another crawler's non-combat check *before* the roll: +1d2 if you have no Ranks in that Skill, +1d6 if you do. (In combat, use Intervene instead.)
+
+**Rival crawlers and odd NPCs on the Tutorial Floors (GMT p12):** treat checks against them as Unopposed: Difficulty 12 on the First Floor, 14 on the Second. Add about 5 if they're acting in their specialty; subtract 5 if the crawler exploits a weakness.
 
 **Party Skill Check (p59–60):** everyone rolls. If half or more succeed, the party succeeds. No helping.
 - An Amazing Success or better flips one failed party member to a success.
@@ -266,6 +285,24 @@ Critical results replace (don't stack with) the "by 10 or more" results. A crawl
   - **Muted:** no speaking or Spells.
   - **The Taint:** can't be healed.
   - **Fatigued:** −1 to all checks and half Move; Stackable until a long rest.
+  - **More Debuffs from RfS Table 8 (p45–46):**
+    - **Drowning:** 1d6+F per round until your head is above water.
+    - **Enraged:** only Attack and Move Actions, for 2 rounds.
+    - **Queasy:** your next rolled Action has Disadvantage.
+    - **Sepsis:** Staggered, plus 1d10+F Poison per round until healed.
+    - **Shit-Faced:** Disadvantage on all checks for 10 minutes.
+    - **Sore as Shit:** −1 to all rolls for 1 hour.
+    - **Stiff Legs:** no 10 ft Steps until the end of combat or 5 minutes.
+  - **Durations worth remembering:**
+    - Burned, Muted and The Taint last until the end of combat or 5 minutes.
+    - Terrified ends at the end of the next round, or as soon as you lose an HB slot.
+    - Held: escape with a Str-Opposed Dex Stat Check or Escape Artist.
+    - Take Down: use your 10 ft Step to stand.
+  - **Mob-specific Debuffs:** stat blocks often define their own, usually "1d6+F of a type at the end of each round until combat ends" (e.g. Rabies, Acid Goo; GMT p140–141).
+- **Buffs (RfS p43–44):**
+  - **Internal Buffs** are always on (e.g. Stat or Skill bonuses, Invisible, Iron Skin Potion = double DR for 30 minutes, Recovery = full Health once per 5 hours).
+  - **External Buffs** trigger on an event, and the player chooses whether to fire them (e.g. a Resistance, Damage Reflection, Safe Fall).
+  - **Rule of Three:** at most 3 External Buffs active. Choose them at the start of the crawling day; you may swap during a short rest.
 - **Injuries (p96):**
   - **Minor Injury:** −2 to all checks until a short rest.
   - **Major Injury:** −5 until a long rest.
@@ -330,7 +367,370 @@ Critical results replace (don't stack with) the "by 10 or more" results. A crawl
 
 ---
 
-## 7. Instructions for the AI assistant
+## 7. Time and the Tutorial Floors
+
+**Game time (RfS p17):**
+- **Action:** 2 per crawler per round.
+- **Round:** 10 seconds.
+- **Scene:** an encounter, or a stretch of time in one place.
+- **A dungeon day is 30 hours.**
+
+**Floor clock (RfS p17; Atlas p10, p15):**
+- The collapse time is announced when a floor starts, and every crawler's HUD shows it.
+- Book defaults: **First Floor 5 days, Second Floor 6 days** (both 30-hour days). The GM may change them.
+- Crawlers still on the floor when it collapses die.
+
+**Cooldowns (RfS p17):**
+- **Once per round:** you can't spend both Actions on it.
+- **Once per scene:** once per fight or bar visit.
+- **Once per X hours:** 1 and 5 hours are common.
+- **Once per day:** once per 30-hour day.
+- **Once per floor:** resets when you reach a new floor.
+
+**First Floor features (GMT p15; Atlas p10–15):**
+- Crawlers get no gold here: First Floor Mobs drop none.
+- Only Borant staff and the press can watch the First Floor, so there is **no audience or Popularity yet**.
+- Crawlers may enter a stairwell whenever they like.
+- Bosses can't leave their chambers.
+- The Janitor Mob is Rats.
+- Hallways are lit by green lichen (dim light). There is no night on the Tutorial Floors.
+- **Tutorial Guilds** unlock the full Crawler Menu, Health Bar, minimap, achievements and loot boxes. Their guildmaster becomes the party's **Game Guide** through the Third Floor. Following a Game Guide's (or later a PR agent's) advice usually grants **1 AI Favor if the crawler has none** (GMT p7, p9).
+- **Saferooms:** run by Bopcas. They sell food, rent rooms for resting, and show the recap.
+  - Violence is punished on a three-strike scale:
+    - 1st strike: frozen for 100 seconds.
+    - 2nd strike: frozen for 1 hour.
+    - 3rd strike: stripped of all gear and Inventory and dropped into a Mob nest.
+  - Bathrooms count as saferooms.
+- No official quests until the Third Floor. Tutorial "quest-like" rewards include: find a Tutorial Guild, kill a Mob, cast a Spell, first weapon damage, find or kill a Boss, form a party (Atlas p15).
+- Traps can't be placed in rooms that contain a stairwell (GMT p14).
+
+**Second Floor (Atlas p15–18; GMT p70+):**
+- Hallways are lit by orange lichen.
+- Mobs drop about 1d6 gold each.
+- Bosses can leave their rooms.
+- Crawlers can be invited onto interview shows.
+- Popularity starts (section 12).
+
+---
+
+## 8. Exploring the dungeon (RfS p23–28)
+
+**Light:**
+- **Bright light:** no penalty.
+- **Dim light** (lichen, or the edge of a torch's light): Disadvantage on Investigation, Perception and other sight-based checks.
+- **Darkness:** Disadvantage on checks where seeing matters, and the ground counts as Difficult Terrain.
+- **A torch** gives 20 ft of bright light and another 20 ft of dim light, for about an hour.
+
+**Movement:**
+- A Move Action is 20 ft, and each Action adds a 10 ft Step, so two Move Actions cover 60 ft. Move can be split across Actions.
+- You can pass through allies' spaces, but not enemies'.
+- **Difficult Terrain** (rubble, mud, shallow water, undergrowth) costs +1 ft per foot.
+- **Climbing, crawling (moving while prone) and swimming** cost +1 ft per foot (+2 in Difficult Terrain), and may need an Unopposed Climbing or Swimming check.
+- **Jumping** clears up to Rank + Str mod feet with an Unopposed Jumping check.
+- **Dropping prone** is free and gives the Take Down Debuff. Standing up costs 10 ft of Move.
+- **Picking an item up** costs 10 ft of Move.
+- **Forced movement:**
+  - **Pull:** toward the source.
+  - **Push:** away from the source.
+  - **Slide:** any direction.
+- **Innate movement types:** Climb, Fly and Swim cost no extra Move. A flier that's knocked out or knocked prone falls.
+
+**Travel pace:**
+
+| Pace | Per minute | Per hour | Per day | Effect |
+|---|---|---|---|---|
+| Fast | 400 ft | 4 mi | 38 mi | Disadvantage on Perception and Survival; no hiding |
+| Normal | 300 ft | 3 mi | 29 mi | None |
+| Slow | 200 ft | 2 mi | 20 mi | Advantage on Perception and Survival to spot danger |
+
+- A travel day assumes 10 hours of moving.
+- Every 2 extra hours needs an Unopposed Endurance check, or the crawler gains Fatigued.
+- Vehicle Move examples: skateboard 30, bicycle 40, sedan 80, sportscar 100, motorcycle 120.
+
+**Racing:**
+- Usually 3 legs. Each leg is a skill check + Move mod (Move ÷ 10, rounded down).
+- NPC racers don't roll. They score 10 + Stat mod + F + Move mod.
+- Place 1st, 2nd, 3rd… each leg. The lowest total of placements wins.
+
+**Chasing:**
+- Each leg, every chaser makes an Opposed check + Move mod against the quarry's Stat.
+- Ground gained or lost per leg:
+  - Amazing Success: +2 Ground.
+  - Success: +1.
+  - Near Miss: 0.
+  - Fail: −1.
+  - Major Fail: −2.
+  - Critical Fail: out of the chase.
+- +4 Ground catches the quarry right away; −4 loses it. After the last leg, a total of +1 or more catches it.
+
+**Hiding:**
+- Make an Opposed Hide in Shadows check against nearby foes' Intelligence. You need cover, dim light or darkness.
+- Success gives the **Invisible** Buff until you're seen, fail a Hide check, or attack.
+
+**Harsh conditions:**
+- **Holding your breath:** you can for Con mod rounds. Failing a Swimming check in danger can give Drowning (1d6+F per round).
+- **Falling:** 1d6 Bludgeoning per 10 ft (max 20d6), and you land prone.
+- **Hunger:** for each 30-hour day without food, make a Survival check. On a fail, lose 3 HB slots and gain a stack of Fatigued.
+- **Thirst:** for each day without water, lose 3 HB slots and gain a stack of Fatigued (no check).
+
+---
+
+## 9. Traps (GMT p14–15)
+
+- On the Tutorial Floors, finding a trap is usually an Unopposed **Detect Trap** check. A notable crafted trap is Opposed by its maker's Int instead.
+- **Totally hidden** (built by the dungeon): needs an Amazing Success to spot.
+- **Something's off** (visible clues): a Standard Success spots it.
+- **Obvious:** bonuses apply, many Skills work, or wary crawlers just notice it.
+- **Damage:** dungeon and environmental traps usually deal **F d6**; crafted explosives also deal F d6, often to the whole party.
+- **Other effects:** many traps apply Debuffs, immobilize, raise alarms, spawn Mobs, or drain hours from the collapse clock instead. Holding traps are scariest with 30 hours or less left.
+- **Teleport traps** (a trigger plate plus an anchor) are rare on the Tutorial Floors.
+- **Sample trap from the Core Rulebook:** the **Puke Can**, a crushed soda can that makes you vomit: −2 to all rolls until remedied.
+
+---
+
+## 10. Inventory, items and crafting (RfS p47–51; C&C p15)
+
+**Inventory:**
+- Weightless, with no encumbrance. Items can be pulled out instantly outside combat.
+- Handing an item to another crawler means physically giving it to them.
+- **Limits:**
+  - **Living creatures die** in the Inventory (use pet carriers).
+  - To store an item you must hold it unaided for 4 seconds. **Lift limit = Strength score × 15 lb.**
+  - **Liquids** need a container.
+  - **A lit or fusing explosive** can't be stored within 3 seconds of going off.
+  - **Zero zones and show sets:** crawlers can't use their Inventory there.
+
+**Hotlist:**
+- 10 slots, with up to 999 of one item per slot.
+- Swapping weapons from the Hotlist is free as part of an attack. Inventory → Hotlist costs a Retrieve Action.
+- Items sitting in the Hotlist give no bonuses.
+
+**Gear Slots:**
+- One item each for Head, Torso, Arms, Legs and Feet.
+- **Hands/Holding:** one item per hand plus one pair of gloves. A shield takes a hand; Two-Handed weapons take both.
+- **Accessories:** up to 10, but only one belt and one cape.
+- Only equipped gear gives bonuses.
+
+**Wealth:** gold, tracked in one Inventory slot.
+
+**Misc. Junk:**
+- A point stands for a drawer full of household odds and ends.
+- Spend 1 point to produce a common item (tape, gloves, an egg-beater; not food or water).
+
+**Potions:**
+- Usable straight from the Hotlist without drinking.
+- In combat a potion costs an Action, but **healing potions can be used as an Interrupt**.
+- **Max 1 potion every other round.** More than that causes Potion Sickness (Poisoned for 15 seconds).
+
+**Scrolls and spellbooks:**
+- **Scrolls:** cast a Spell once at a fixed Rank with no Mana cost, then crumble to dust.
+- **Spellbooks:** teach one Spell. If the Rank isn't given, roll 1d6−1 (minimum 1) on the Tutorial Floors.
+
+**Crafting on the Tutorial Floors** (no crafting tables or personal spaces yet):
+- Only mundane items with few moving parts can be made.
+- **Misc. Junk cost by item size:**
+
+| Size | Tiny | Small | Petite | Medium | Large | Huge | Colossal | Gargantuan |
+|---|---|---|---|---|---|---|---|---|
+| Misc. Junk | 1 | 4 | 16 | 32 | 64 | 128 | 256 | 512 |
+
+- **Time:** size × size hours (a size-2 mask takes 4 hours).
+- **Check:** an Unopposed Fabricate check (Engineering if it has moving parts).
+- **Salvage on a fail:**
+  - Missed by 1–2: get all the Junk back.
+  - Missed by 3–9: get half back.
+  - Missed by 10+: get nothing back.
+
+**Recaps:** every 30 hours, saferooms show the recap show, *Dungeon Crawler World*, which gives tips on Mobs, Neighborhoods and other crawlers.
+
+---
+
+## 11. Advancement: levels, Skills and grinding (C&C p42–44)
+
+**Levels:**
+- There are **no experience points**.
+- **Every 2 hours of play, each party member gains 1 level.**
+- **Finishing a Quest:** at least +1 level.
+- **Killing a Boss:** every party member gains levels by Boss tier:
+
+| Boss tier | Neighborhood | Borough | City | Province | Country | Floor |
+|---|---|---|---|---|---|---|
+| Levels gained | 1 | 2 | 3 | 4 | 5 | 6 |
+
+- **Killing a crawler:** 1d6 levels.
+  - If the victim was higher level, add the difference (max 15).
+  - Otherwise subtract the difference (min 1).
+- **Stats can't go up from levels until the Third Floor.** Until then, gear is the main way to raise Stats (Atlas p23).
+
+**Skill advancement:**
+- Mark a Skill whenever you roll it, whether you succeed or fail.
+- An **advancement check** is 1d20 ≥ current Rank to gain +1 Rank. Then clear the marks.
+  - Ranks 1–4: check every 2 hours of play.
+  - Rank 5+: check at the end of each floor.
+- **Ranks are capped at 15 on Floors 1–5.**
+- Passive Skills mostly advance only through magic or Race/Class.
+- A hand-to-hand Attack Skill and its Damage Effect advance separately: mark one or the other per use.
+- Untrained Skills tried on the Tutorial Floors can be picked up at Rank 1.
+
+**Grinding:**
+- Grinding is a montage of killing low-level Mobs. There's no risk and no looting.
+- Up to **5 hours a day** is safe. Each hour beyond needs an Unopposed Endurance check, or the hour is wasted and you gain Fatigued.
+- **Before the grind,** the GM rolls once on **Tutorial Floor Grinding Complications** (GMT Table 2, d20):
+  - 1–6: the Neighborhood's own complications.
+  - 7: a tax patrol demands F × 100 gold.
+  - 8: a rival party is grinding the same spot.
+  - 9: the Mobs' mothers show up, at double level.
+  - 10–16: nothing happens.
+  - 17: the party gets lost and loses 10–40% of the remaining clock.
+  - 18–19: a trap.
+  - 20: a Mob drops something interesting.
+- **Spending grind hours on a Skill:** once a Skill has collected hours equal to its Rank, make its advancement check. A Skill can be ground only once per day.
+- **Bonus hours:** a Neighborhood Map adds 1 hour to a grind of 5+ hours; a Borough Field Guide adds 2.
+- **Levels from grinding:** you gain a level after grinding hours equal to your current level. The lowest-level party member gains 1d2 levels instead.
+
+---
+
+## 12. Loot, achievements and Popularity
+
+**Achievements** come with rewards: often a loot box, sometimes just a quip. Types:
+- **Entry achievements:** for entering the dungeon in unusual circumstances.
+- **Tutorial achievements:** frequent and generous on Floors 1–2 (Atlas p19–20).
+
+**Loot boxes** are digital rewards delivered straight to the Inventory. They are never lying around the dungeon (Atlas p20–29).
+- **Tiers, lowest to highest:** Bronze, Silver, Gold, Platinum, Legendary, Celestial.
+- **Themes** include Adventurer, Assassin's, Asshole, Boss, Goblin, Looter, Lucky Bastard/Bitch, Mechanic's, Pet, Quest, Savage and Survivor's.
+- **Boss Box tier matches the Boss tier:**
+  - Neighborhood: Bronze.
+  - Borough: Silver.
+  - City: Gold.
+  - Province: Platinum.
+  - Country: Legendary.
+  - Floor: Celestial.
+- **Typical contents by tier:**
+  - **Bronze:**
+    - Healing Potion (5 HB slots)
+    - Mana Potion (full)
+    - armor with +1 DR
+    - weak Spell scroll or tome
+    - 1d6 bandages (each removes Blood Trail as an Action)
+    - rope
+    - 10 torches
+    - basic dynamite (1d6, 0 ft Blast + 5 ft Splash)
+    - usually 1d10 gold
+  - **Silver:**
+    - +2 Stat ring
+    - +1 Skill Rank potion
+    - spellbooks
+    - 2 antidotes
+    - 100 crawler biscuits
+    - Good Healing Potion (6 slots)
+    - good dynamite (2d6, 5 ft Blast + 5 ft Splash)
+    - 1d10 × 100 gold
+  - **Gold:**
+    - +3 Stat ring
+    - +2 Skill Rank potion
+    - crafting tables
+    - Healing Potion that restores 7 slots and mends a Minor Injury
+    - Scroll of Upgrade
+    - 1d6 × 1000 gold
+  - **Platinum and above:**
+    - +4 Stat or +10% Stat items
+    - +3/+5 Skill Rank potions
+    - stronger Healing Potions that mend Injuries
+    - Celestial boxes: no gold, but divine or overpowered gear
+- **Opening:** the Atlas suggests opening boxes in a saferoom.
+- **Rolling up an enchanted item** (Atlas Tables 2–6): roll 1d6 for the type (mundane item or weapon, clothing, or accessory), then 1d6 on that type's table. The tables give:
+  - a Stat or Skill bonus;
+  - a Buff;
+  - a Passive Skill at Rank = F;
+  - a Resistance;
+  - +1 DR;
+  - a once-per-floor full heal or full Mana;
+  - an inherent Spell (no Mana; cooldown about 2 hours per Rank);
+  - "something unique."
+
+**Looting:**
+- Bosses always drop a map:
+  - **Neighborhood Map:** reveals the Neighborhood and its Mobs.
+  - **Borough Field Guide:** outlines the quadrants and the Mob level ranges.
+- Ordinary Mob gear is mostly Misc. Junk.
+
+**Popularity (Atlas p16; GMT Table 10):**
+- Starts at 0 on the Second Floor. It matters from the Fourth Floor, when sponsors arrive.
+- **+1 Popularity** (once each, on the Second Floor) for:
+  - using an unconventional weapon;
+  - reaching Charisma 10+;
+  - solving a problem in an entertaining way;
+  - doing something crazy or brave.
+- **−1 Popularity** at the end of the Second Floor for each of these:
+  - using the same big weapon all floor;
+  - Charisma 5 or less;
+  - being boring for 30+ hours;
+  - entering the stairwell 30+ hours early;
+  - grinding for more than 15 of the last 30 hours.
+- **Interview show checks:**
+  - Critical or Major Fail: −2 (or −1 and you anger the host).
+  - Standard Fail: −1.
+  - Near Miss: no change.
+  - Success: +1.
+  - Amazing Success or Critical Hit: +2 (or +1 for the whole party).
+- **On shows,** crawlers have no HUD, gear, Spells or magic items, and may have to use their unenhanced Stats (RfS p51).
+
+---
+
+## 13. Building and running encounters (GMT p13–14; p270–272)
+
+**Stat block format** (read it the same way for every Mob):
+1. **Name, type and size.**
+2. **Health Bar:** slots, each holding the CON mod, with the % shown above each slot.
+3. **Level / Surprise (10 + INT mod + F) / Evade (10 + DEX mod + F) / Move (e.g. 20+S) / DR.**
+4. **The 5 Stats** with their mods.
+5. **Attacks:** "**X+F to hit**" (the crawler's Evade Difficulty), then damage dice + mod, damage type and range. Effects in italics usually trigger on an Evade Major Fail or worse. They come *on top of* the normal Major Fail (+F damage) or Critical Fail (double damage).
+
+**Building a Mob:**
+- **Stats:** base 1 in each Stat, plus 3 points per Level.
+- **HB slots:** = Level (max 10).
+- **DR:** = Floor (+1–2 if armored, −1–2 for casters).
+- **Damage dice by level (Table 51):**
+  - Levels 1–4: 1 die.
+  - Levels 5–9: 2 dice.
+- **Floor 1 benchmarks:**
+  - Rat: L1, 1 slot, Evade 11+F, bite 12+F for 1d4+2.
+  - Goblin: L2, 2 slots.
+  - Bad Llama: L3, 3 slots.
+
+**Building a Boss (Table 50):**
+- **Stats:** base 5 in each Stat, plus points per Level by tier: Neighborhood 3, Borough 4, City 5, Province 6, Country 8, Floor 10.
+- **HB slots:**
+  - Neighborhood: 10+F.
+  - Borough: 15+F.
+  - City: 20+F.
+  - Province: 25+F.
+  - Country: 30+F.
+  - Floor: 40+F.
+- **Level:** use the next row of Table 51 below the floor's Mobs. On the First Floor that means **Level 5–9** with 2 damage dice; Neighborhood Bosses sit at the low end. Example: the Hoarder is L7, with 11 slots of 4.
+- **Actions:** Bosses take 1 Action per crawler.
+
+**Encounter size (GMT Table 3), Mobs per party size:**
+
+| Party size | 2 | 3 | 4 | 5 | 6 | 7 |
+|---|---|---|---|---|---|---|
+| Weak (50%) | 1 | 2 | 2 | 3 | 3 | 4 |
+| Moderate (100%) | 2 | 3 | 4 | 5 | 6 | 7 |
+| Strong (150%) | 3 | 5 | 6 | 8 | 9 | 11 |
+| Overwhelming (200%) | 4+ | 6+ | 8+ | 10+ | 12+ | 14+ |
+
+- Adjust on the fly: reinforcements, rival Mobs, or a Mob grabbing a fallen crawler's weapon and running off.
+
+**Fixed Difficulties on the First Floor (F = 1), for quick reference:**
+- Stat Check: 11.
+- Unopposed check: 12.
+- Opposed check: 10 + target's Stat mod + 1 (so at least 12).
+- Mob Evade and attack values are always 10 + mod + 1, so they're 12 or more.
+
+---
+
+## 14. Instructions for the AI assistant
 
 - **Follow the formulas above exactly.**
   - Health is a 10-slot Health Bar worth the CON mod per slot, never "HP = …".
@@ -342,4 +742,10 @@ Critical results replace (don't stack with) the "by 10 or more" results. A crawl
   - Use the background, skill-rank, and stat rules in section 3.
   - Only list skills at Rank 1+.
   - Leave `[TBD]` for choices the player hasn't made.
-- **If something isn't covered here,** say so and point to the relevant page of the Core Rulebook instead of inventing a rule.
+- **Use DCC terms.** There's no Agility Stat or Athletics Skill: use Dex, Climbing, Jumping or Running. There are no "DC N" saving throws: name the check type and work out its Difficulty from section 4 or 13. HP becomes Health Bar slots, and currency is gold.
+- **Tutorial Floor facts:**
+  - The First Floor has no gold and no audience: reward with achievements, loot boxes and AI Favor, not Popularity.
+  - Popularity begins on the Second Floor.
+  - Levels come from play time and Bosses (section 11).
+- **Write Mobs and Bosses in the stat block format in section 13.**
+- **If something isn't covered here,** say so and point to the relevant page of the Core Rulebook or Starter Set book instead of inventing a rule.

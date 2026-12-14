@@ -119,7 +119,47 @@ def _get_conn() -> sqlite3.Connection:
             conn.commit()
     except Exception:
         pass
+    # Map props the GM assigned to a node or beat: {"prop_sku": count}
+    for table in ("micro_nodes", "session_beats"):
+        try:
+            cols = {r[1] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+            if "map_props_json" not in cols:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN map_props_json TEXT NOT NULL DEFAULT '{{}}'")
+                conn.commit()
+        except Exception:
+            pass
     return conn
+
+
+def _with_map_props(row: Dict[str, Any]) -> Dict[str, Any]:
+    try:
+        props = json.loads(row.pop("map_props_json", None) or "{}")
+    except Exception:
+        props = {}
+    row["map_props"] = {k: int(v) for k, v in (props or {}).items() if isinstance(k, str) and int(v or 0) > 0}
+    return row
+
+
+def set_map_props(kind: str, item_id: str, props: Dict[str, Any]) -> bool:
+    """Store the drop-on props assigned to a node or a beat (counts; zero removes a prop)."""
+    table = {"node": "micro_nodes", "beat": "session_beats"}.get(kind)
+    if not table or not item_id:
+        return False
+    clean: Dict[str, int] = {}
+    for k, v in (props or {}).items():
+        try:
+            n = max(0, min(20, int(v)))
+        except (TypeError, ValueError):
+            continue
+        if n and isinstance(k, str) and k.startswith("prop_"):
+            clean[str(k)[:64]] = n
+    conn = _get_conn()
+    try:
+        cur = conn.execute(f"UPDATE {table} SET map_props_json=? WHERE id=?", (json.dumps(clean), item_id))
+        conn.commit()
+        return cur.rowcount > 0
+    finally:
+        conn.close()
 
 
 def _now() -> str:
@@ -152,20 +192,20 @@ def get_campaign_tree(system: str = "") -> Dict[str, Any]:
             hub_ids = [h["id"] for h in hubs]
             if hub_ids:
                 qm = ",".join("?" for _ in hub_ids)
-                nodes = [dict(r) for r in conn.execute(f"SELECT * FROM micro_nodes WHERE hub_id IN ({qm}) ORDER BY name ASC", hub_ids).fetchall()]
+                nodes = [_with_map_props(dict(r)) for r in conn.execute(f"SELECT * FROM micro_nodes WHERE hub_id IN ({qm}) ORDER BY name ASC", hub_ids).fetchall()]
             else:
                 nodes = []
             node_ids = [n["id"] for n in nodes]
             if node_ids:
                 qn = ",".join("?" for _ in node_ids)
-                beats = [dict(r) for r in conn.execute(f"SELECT * FROM session_beats WHERE node_id IN ({qn}) ORDER BY sequence_order ASC, title ASC", node_ids).fetchall()]
+                beats = [_with_map_props(dict(r)) for r in conn.execute(f"SELECT * FROM session_beats WHERE node_id IN ({qn}) ORDER BY sequence_order ASC, title ASC", node_ids).fetchall()]
                 entities = [_row_to_entity(r) for r in conn.execute(f"SELECT * FROM entities WHERE current_node_id IN ({qn}) ORDER BY name ASC", node_ids).fetchall()]
             else:
                 beats, entities = [], []
         else:
             hubs = [dict(r) for r in conn.execute("SELECT * FROM macro_hubs ORDER BY floor_number ASC, name ASC").fetchall()]
-            nodes = [dict(r) for r in conn.execute("SELECT * FROM micro_nodes ORDER BY name ASC").fetchall()]
-            beats = [dict(r) for r in conn.execute("SELECT * FROM session_beats ORDER BY sequence_order ASC, title ASC").fetchall()]
+            nodes = [_with_map_props(dict(r)) for r in conn.execute("SELECT * FROM micro_nodes ORDER BY name ASC").fetchall()]
+            beats = [_with_map_props(dict(r)) for r in conn.execute("SELECT * FROM session_beats ORDER BY sequence_order ASC, title ASC").fetchall()]
             entities = [_row_to_entity(r) for r in conn.execute("SELECT * FROM entities ORDER BY name ASC").fetchall()]
         source_files = sorted([p.name for p in VAULT_SOURCE_DIR.glob("*.md")])
         return {

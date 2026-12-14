@@ -1528,12 +1528,22 @@ INDEX_HTML = r"""<!DOCTYPE html>
           <button class="btn" style="background:#38bdf8; color:#082f49; font-weight:700; padding:6px 10px; font-size:12px;" onclick="generateProceduralFloor()">🎲 Generate</button>
           <button class="btn secondary" style="padding:6px 10px; font-size:12px;" onclick="generateHubFloor()" title="Map active Campaign Hub & Micro Nodes onto physical tiles">🗺️ From Active Hub</button>
           <button class="btn amber" style="padding:6px 10px; font-size:12px;" onclick="saveCurrentFloor()">💾 Save &amp; Build Sheet</button>
-          <button class="btn secondary" style="padding:6px 10px; font-size:12px; color:#fca5a5;" onclick="deleteCurrentFloor()">🗑️</button>
+          <button class="btn secondary" style="padding:6px 10px; font-size:12px;" onclick="clearFloorCanvas()" title="Empty the map to build one by hand (doesn't touch saved floors)">🧹 Clear Map</button>
+          <button class="btn secondary" style="padding:6px 10px; font-size:12px; color:#fca5a5;" onclick="deleteCurrentFloor()" title="Delete the selected saved floor">🗑️ Delete Saved</button>
         </div>
       </div>
 
       <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; align-items:center; background:#0b0f19; padding:8px 10px; border-radius:8px; border:1px solid var(--border);">
-        <label style="margin:0; font-size:11px;">Seed: <input type="number" id="floor-seed" value="1042" style="width:80px; padding:3px 6px; font-size:11px;"></label>
+        <label style="margin:0; font-size:11px;">Theme:
+          <select id="floor-theme" style="width:auto; padding:3px 6px; font-size:11px;" onchange="onFloorThemeChange()">
+            <option value="auto" selected>Auto (Match Ruleset)</option>
+            <option value="dcc_base">💣 DCC Base (35 tiles)</option>
+            <option value="cave_system">🕳️ D&amp;D Cave System</option>
+            <option value="mixed_dungeon">🏰 D&amp;D Mixed Dungeon + Caves</option>
+            <option value="starship_or_facility">🚀 SW5e Starship / Facility</option>
+          </select>
+        </label>
+        <label style="margin:0; font-size:11px;">Seed: <input type="number" id="floor-seed" value="1042" style="width:72px; padding:3px 6px; font-size:11px;"></label>
         <label style="margin:0; font-size:11px;">Party Pods:
           <select id="floor-party-size" style="width:auto; padding:3px 6px; font-size:11px;">
             <option value="4" selected>4 Pods</option><option value="3">3 Pods</option><option value="2">2 Pods</option><option value="1">1 Pod</option><option value="0">0</option>
@@ -1546,22 +1556,28 @@ INDEX_HTML = r"""<!DOCTYPE html>
         </label>
         <label style="margin:0; font-size:11px;">Bundle:
           <select id="floor-bundle-mult" onchange="validateCurrentFloor()" style="width:auto; padding:3px 6px; font-size:11px;">
-            <option value="1" selected>1× Standard (35 tiles / 75 clips)</option>
-            <option value="2">2× Double (70 tiles / 150 clips)</option>
-            <option value="3">3× Mega (105 tiles / 225 clips)</option>
+            <option value="1" selected>1× Standard</option>
+            <option value="2">2× Double</option>
+            <option value="3">3× Mega</option>
           </select>
         </label>
+        <label style="margin:0; font-size:11px; display:flex; align-items:center; gap:4px; cursor:pointer;" title="Add D&D 5e & SW5e Expansion (+27 Cave/Diagonal tiles, +35 clips)">
+          <input type="checkbox" id="floor-expansion-chk" onchange="validateCurrentFloor()" style="width:auto;"> +D&amp;D/SW5e Expansion
+        </label>
         <label style="margin:0; font-size:11px; display:flex; align-items:center; gap:4px; cursor:pointer;">
-          <input type="checkbox" id="floor-franchise-chk" checked style="width:auto;"> 6×12 Franchise Hall
+          <input type="checkbox" id="floor-franchise-chk" checked style="width:auto;"> 6×12 Hall
+        </label>
+        <label style="margin:0; font-size:11px; display:flex; align-items:center; gap:4px; cursor:pointer;" title="DCC: place the drop-on props (assigned in the Campaign Organizer, or guessed from node text) and count them for printing">
+          <input type="checkbox" id="floor-props-chk" checked style="width:auto;"> 🧱 Props
         </label>
         <label style="margin:0; font-size:11px; display:flex; align-items:center; gap:4px; cursor:pointer;" title="Automatically expand tile/clip budget when loaded Campaign Nodes & Beats exceed 1 Standard Bundle">
           <input type="checkbox" id="floor-autoscale-chk" checked style="width:auto;"> Auto-Fit Nodes/Beats
         </label>
         <span style="flex:1;"></span>
         <select id="floor-add-sku" style="width:auto; padding:3px 6px; font-size:11px;"></select>
-        <button class="btn secondary" style="padding:4px 8px; font-size:11px;" onclick="addFloorTile()">＋ Add Tile</button>
+        <button class="btn secondary" style="padding:4px 8px; font-size:11px;" onclick="addFloorTile()">＋ Add Piece</button>
         <button class="btn secondary" style="padding:4px 8px; font-size:11px;" onclick="rotateSelectedFloorTile()">↻ Rotate 90°</button>
-        <button class="btn secondary" style="padding:4px 8px; font-size:11px; color:#fca5a5;" onclick="deleteSelectedFloorTile()">✖ Remove Tile</button>
+        <button class="btn secondary" style="padding:4px 8px; font-size:11px; color:#fca5a5;" onclick="deleteSelectedFloorTile()">✖ Remove Piece</button>
       </div>
 
       <div style="display:grid; grid-template-columns: 1fr 290px; gap:12px; margin-top:10px; align-items:start;">
@@ -1571,6 +1587,9 @@ INDEX_HTML = r"""<!DOCTYPE html>
         <div style="background:#0b0f19; border:1px solid var(--border); border-radius:8px; padding:10px; font-size:12px;">
           <div id="floor-stats-box" style="margin-bottom:8px; line-height:1.5;">Click <b>Generate</b> to build a floor layout.</div>
           <div id="floor-validation-box" style="margin-bottom:8px; font-size:11px;"></div>
+          <div id="floor-selected-box" style="margin-bottom:8px; font-size:11px; display:none; padding:6px 8px; background:#111827; border:1px solid #334155; border-radius:6px;"></div>
+          <div style="font-weight:700; color:#fbbf24; margin-bottom:4px; border-top:1px solid var(--border); padding-top:6px;">🧱 Props to Print (Needed / Pool)</div>
+          <div id="floor-props-list" style="max-height:220px; overflow-y:auto; font-size:11px; display:flex; flex-direction:column; gap:3px; margin-bottom:8px;"></div>
           <div style="font-weight:700; color:#7dd3fc; margin-bottom:4px; border-top:1px solid var(--border); padding-top:6px;">Inventory (Used / Cap)</div>
           <div id="floor-inventory-list" style="max-height:310px; overflow-y:auto; font-size:11px; display:flex; flex-direction:column; gap:3px;"></div>
         </div>
@@ -3357,7 +3376,8 @@ function renderCampaignWorkspace() {
     titleEl.textContent = `${node.name} (${node.node_type})`;
     metaEl.innerHTML = `Floor <b>F=${f}</b> • Marker: <b>${escapeHtml(node.minimap_marker)}</b> • Stat DC: <code>${10+f}</code> • Unopposed DC: <code>${10+2*f}</code>`;
     bodyEl.innerHTML = `<div>${escapeHtml(node.description_md || 'No description yet.').replace(/\n/g, '<br>')}</div>` +
-      (node.environmental_hazards ? `<div style="margin-top:6px; color:#fca5a5;"><b>Hazards:</b> ${escapeHtml(node.environmental_hazards)}</div>` : '');
+      (node.environmental_hazards ? `<div style="margin-top:6px; color:#fca5a5;"><b>Hazards:</b> ${escapeHtml(node.environmental_hazards)}</div>` : '') +
+      mapPropsPicker('node', node);
     actEl.style.display = 'flex';
   } else {
     titleEl.textContent = hub ? `${hub.name} (Floor ${hub.floor_number})` : 'Select or Create a Floor / Node';
@@ -3392,6 +3412,7 @@ function renderCampaignWorkspace() {
       </div>
       ${b.ai_announcement_md ? `<div style="margin-top:6px; padding:6px 8px; background:#1e1b4b; border-left:3px solid #f59e0b; font-size:11px; color:#fde68a;">${escapeHtml(b.ai_announcement_md)}</div>` : ''}
       ${b.gm_notes_md ? `<div style="margin-top:5px; font-size:11px; color:var(--muted);">${escapeHtml(b.gm_notes_md)}</div>` : ''}
+      ${isSel ? mapPropsPicker('beat', b) : mapPropsSummary(b)}
     `;
     beatsEl.appendChild(div);
   });
@@ -3471,6 +3492,61 @@ function renderCampaignWorkspace() {
     `;
     entEl.appendChild(card);
   });
+}
+
+// ---- Map props assigned to a node or beat (used by the floor generator's "From Active Hub") ----
+const mapPropsOpen = new Set();
+
+function floorPropSpecs() {
+  return Object.values(floorCatalog || {}).filter(s => s.category === 'prop');
+}
+
+function mapPropsSummary(item) {
+  const cur = item.map_props || {};
+  const parts = Object.entries(cur).filter(([, n]) => n > 0)
+    .map(([k, n]) => `${n}× ${escapeHtml(floorCatalog[k]?.label || k)}`);
+  return parts.length ? `<div style="margin-top:5px; font-size:10px; color:#7dd3fc;">🧱 ${parts.join(', ')}</div>` : '';
+}
+
+function mapPropsPicker(kind, item) {
+  const specs = floorPropSpecs();
+  if (!item || !specs.length || (activeCampSystem || 'dcc') !== 'dcc') return '';
+  const cur = item.map_props || {};
+  const total = Object.values(cur).reduce((a, n) => a + (n || 0), 0);
+  const key = kind + ':' + item.id;
+  const rows = specs.map(sp => {
+    const n = cur[sp.sku] || 0;
+    return `<div style="display:flex; justify-content:space-between; align-items:center; gap:6px; padding:3px 6px; border-radius:5px; background:${n ? '#0c4a6e' : '#111827'};"
+                 title="${escapeHtml(sp.traversable || '')}: ${escapeHtml(sp.mechanics || '')}">
+      <span style="font-size:11px;"><span style="display:inline-block; width:8px; height:8px; border-radius:2px; background:${escapeHtml(sp.color)}; margin-right:5px;"></span>${escapeHtml(sp.label)} <span style="color:var(--muted);">${sp.gx}×${sp.gy}</span></span>
+      <span style="display:flex; align-items:center; gap:4px;">
+        <button type="button" class="btn secondary" style="padding:0 7px; font-size:12px;" onclick="event.stopPropagation(); bumpMapProp(${jsArg(kind)}, ${jsArg(item.id)}, ${jsArg(sp.sku)}, -1)">−</button>
+        <b style="min-width:14px; text-align:center; font-size:12px;">${n}</b>
+        <button type="button" class="btn secondary" style="padding:0 7px; font-size:12px;" onclick="event.stopPropagation(); bumpMapProp(${jsArg(kind)}, ${jsArg(item.id)}, ${jsArg(sp.sku)}, 1)">+</button>
+      </span>
+    </div>`;
+  }).join('');
+  const hint = kind === 'node'
+    ? 'Props for this node\'s room. Props on its beats are added too. With none assigned, the map maker guesses from the node\'s text.'
+    : 'Props this beat needs. They are set in the room of the beat\'s node.';
+  return `<details ${(total || mapPropsOpen.has(key)) ? 'open' : ''} onclick="event.stopPropagation()" ontoggle="this.open ? mapPropsOpen.add(${jsArg(key)}) : mapPropsOpen.delete(${jsArg(key)})"
+            style="margin-top:8px; padding:6px 8px; background:#0b1220; border:1px solid #1e3a5f; border-radius:8px;">
+    <summary style="cursor:pointer; font-size:12px; color:#7dd3fc; font-weight:700;">🧱 Map Props (${total} assigned)</summary>
+    <div style="font-size:10px; color:var(--muted); margin:4px 0 6px;">${hint}</div>
+    <div style="display:grid; grid-template-columns:1fr; gap:3px;">${rows}</div>
+  </details>`;
+}
+
+async function bumpMapProp(kind, id, sku, delta) {
+  const list = kind === 'node' ? campTree.nodes : campTree.beats;
+  const item = list.find(x => x.id === id);
+  if (!item) return;
+  const props = { ...(item.map_props || {}) };
+  props[sku] = Math.max(0, (props[sku] || 0) + delta);
+  if (!props[sku]) delete props[sku];
+  mapPropsOpen.add(kind + ':' + id);
+  const res = await api('/api/campaign/map-props', 'POST', { kind, id, props, campaign_system: activeCampSystem });
+  if (res.ok) { campTree = res.tree; renderCampaignWorkspace(); }
 }
 
 async function saveCampHub() {
@@ -3650,6 +3726,7 @@ async function clearCampaignNow() {
 // ============================================================================
 let floorCatalog = {};
 let floorDefaultInv = {};
+let floorExpansionInv = {};
 let floorSavedLayouts = [];
 let floorPlacements = [];
 let floorSelectedIdx = -1;
@@ -3657,7 +3734,19 @@ let floorDragIdx = -1;
 let floorDragOffX = 0;
 let floorDragOffY = 0;
 let floorCurrentId = '';
+let floorPropsUnplaced = [];
 const FLOOR_PX = 18;
+
+function onFloorThemeChange() {
+  const t = document.getElementById('floor-theme')?.value || 'auto';
+  const expChk = document.getElementById('floor-expansion-chk');
+  if (expChk) {
+    if (t === 'dcc_base') expChk.checked = false;
+    else if (t === 'cave_system' || t === 'mixed_dungeon' || t === 'starship_or_facility') expChk.checked = true;
+    else expChk.checked = (activeCampSystem === 'dnd5e' || activeCampSystem === 'sw5e');
+  }
+  generateProceduralFloor();
+}
 
 async function initFloorGenerator() {
   try {
@@ -3665,24 +3754,27 @@ async function initFloorGenerator() {
     if (!res.ok) return;
     floorCatalog = res.catalog || {};
     floorDefaultInv = res.default_inventory || {};
+    floorExpansionInv = res.expansion_inventory || {};
     floorSavedLayouts = res.layouts || [];
+
+    const expChk = document.getElementById('floor-expansion-chk');
+    if (expChk) {
+      expChk.checked = (activeCampSystem === 'dnd5e' || activeCampSystem === 'sw5e');
+    }
 
     const addSel = document.getElementById('floor-add-sku');
     if (addSel && !addSel.options.length) {
       Object.values(floorCatalog).forEach(s => {
         const opt = document.createElement('option');
         opt.value = s.sku;
-        opt.textContent = `${s.label} (${s.gx}×${s.gy})`;
+        opt.textContent = `${s.category === 'prop' ? '[Prop] ' : (s.pack === 'expansion' ? '[Exp] ' : '')}${s.label} (${s.gx}×${s.gy})`;
         addSel.appendChild(opt);
       });
     }
     refreshSavedFloorSelect();
     setupFloorCanvasEvents();
-    if (!floorPlacements.length) {
-      await generateProceduralFloor();
-    } else {
-      renderFloorCanvas();
-    }
+    if (typeof renderCampaignWorkspace === 'function') renderCampaignWorkspace();
+    await generateProceduralFloor();
   } catch (e) { console.error('initFloorGenerator:', e); }
 }
 
@@ -3710,6 +3802,7 @@ function loadSavedFloorLayout() {
   document.getElementById('floor-seed').value = found.seed || 0;
   floorPlacements = JSON.parse(JSON.stringify(found.placements || []));
   floorSelectedIdx = -1;
+  floorPropsUnplaced = [];
   renderFloorValidation(found.validation || {});
   renderFloorCanvas();
 }
@@ -3720,18 +3813,36 @@ async function generateProceduralFloor() {
   document.getElementById('floor-seed').value = seed;
   const res = await api('/api/floor/generate', 'POST', {
     mode: 'procedural',
+    campaign_system: activeCampSystem || 'dcc',
+    theme: document.getElementById('floor-theme')?.value || 'auto',
+    include_expansion: document.getElementById('floor-expansion-chk')?.checked || false,
     seed,
     party_size: parseInt(document.getElementById('floor-party-size').value, 10),
     arena_type: document.getElementById('floor-arena-type').value,
     bundle_multiplier: parseInt(document.getElementById('floor-bundle-mult').value, 10),
     include_franchise_hall: document.getElementById('floor-franchise-chk').checked,
+    place_props: document.getElementById('floor-props-chk')?.checked !== false,
   });
   if (res.ok) {
     floorPlacements = res.placements || [];
     floorSelectedIdx = -1;
+    floorPropsUnplaced = res.props_unplaced || [];
     renderFloorValidation(res.validation || {});
     renderFloorCanvas();
   }
+}
+
+function clearFloorCanvas() {
+  if (floorPlacements.length && !confirm('Clear every tile, strip and prop off the map? Saved floors are not touched.')) return;
+  floorPlacements = [];
+  floorSelectedIdx = -1;
+  floorDragIdx = -1;
+  floorCurrentId = '';
+  floorPropsUnplaced = [];
+  const sel = document.getElementById('floor-saved-select');
+  if (sel) sel.value = '';
+  validateCurrentFloor();
+  document.getElementById('camp-status').textContent = '🧹 Map cleared. Add pieces by hand, or Generate a new floor.';
 }
 
 async function generateHubFloor() {
@@ -3742,11 +3853,14 @@ async function generateHubFloor() {
     mode: 'hub',
     hub_id: activeHubId,
     campaign_system: activeCampSystem,
+    theme: document.getElementById('floor-theme')?.value || 'auto',
+    include_expansion: document.getElementById('floor-expansion-chk')?.checked || false,
     seed: parseInt(document.getElementById('floor-seed').value || '0', 10),
     party_size: parseInt(document.getElementById('floor-party-size').value, 10),
     arena_type: document.getElementById('floor-arena-type').value,
     bundle_multiplier: parseInt(document.getElementById('floor-bundle-mult').value, 10),
     auto_scale: autoScale,
+    place_props: document.getElementById('floor-props-chk')?.checked !== false,
   });
   if (res.ok) {
     if (res.auto_scaled_bundles && document.getElementById('floor-bundle-mult')) {
@@ -3761,6 +3875,7 @@ async function generateHubFloor() {
     }
     floorPlacements = res.placements || [];
     floorSelectedIdx = -1;
+    floorPropsUnplaced = res.props_unplaced || [];
     renderFloorValidation(res.validation || {});
     renderFloorCanvas();
     document.getElementById('camp-status').textContent = `🗺️ Mapped ${res.nodes_mapped || 0} Nodes & ${res.beats_mapped || 0} Beats onto floor layout.`;
@@ -3773,6 +3888,7 @@ async function validateCurrentFloor() {
   const res = await api('/api/floor/validate', 'POST', {
     placements: floorPlacements,
     bundle_multiplier: parseInt(document.getElementById('floor-bundle-mult').value, 10),
+    include_expansion: document.getElementById('floor-expansion-chk')?.checked || false,
   });
   if (res.ok) renderFloorValidation(res.validation || {});
   renderFloorCanvas();
@@ -3787,6 +3903,7 @@ async function saveCurrentFloor() {
     name,
     seed: parseInt(document.getElementById('floor-seed').value || '0', 10),
     bundle_multiplier: parseInt(document.getElementById('floor-bundle-mult').value, 10),
+    include_expansion: document.getElementById('floor-expansion-chk')?.checked || false,
     placements: floorPlacements,
   });
   if (res.ok) {
@@ -3799,13 +3916,22 @@ async function saveCurrentFloor() {
 }
 
 async function deleteCurrentFloor() {
-  if (!floorCurrentId) return;
+  if (!floorCurrentId) {
+    alert('This floor has not been saved, so there is nothing to delete. Use 🧹 Clear to empty the map.');
+    return;
+  }
+  const found = floorSavedLayouts.find(l => l.id === floorCurrentId);
+  if (!confirm(`Delete the saved floor "${found?.name || 'Floor Layout'}" and its build sheet? This can't be undone.`)) return;
   const res = await api('/api/floor/delete', 'POST', { id: floorCurrentId, campaign_system: activeCampSystem });
   if (res.ok) {
     floorCurrentId = '';
     floorSavedLayouts = res.layouts || [];
+    floorPlacements = [];
+    floorSelectedIdx = -1;
+    floorPropsUnplaced = [];
     refreshSavedFloorSelect();
-    document.getElementById('camp-status').textContent = '🗑️ Deleted saved floor layout.';
+    validateCurrentFloor();
+    document.getElementById('camp-status').textContent = '🗑️ Deleted saved floor layout and cleared the map.';
   }
 }
 
@@ -3845,7 +3971,7 @@ function rotateSelectedFloorTile() {
 }
 
 function deleteSelectedFloorTile() {
-  if (floorSelectedIdx < 0 || floorSelectedIdx >= floorPlacements.length) return;
+  if (floorSelectedIdx < 0 || floorSelectedIdx >= floorPlacements.length) return alert('Click a piece on the map first.');
   floorPlacements.splice(floorSelectedIdx, 1);
   floorSelectedIdx = -1;
   validateCurrentFloor();
@@ -3882,12 +4008,52 @@ function renderFloorValidation(v) {
 
   const used = v.used_inventory || {};
   const mult = parseInt(document.getElementById('floor-bundle-mult')?.value || '1', 10) || 1;
-  invList.innerHTML = Object.keys(floorDefaultInv).map(sku => {
-    const cap = (floorDefaultInv[sku] || 0) * mult;
+  const incExp = (document.getElementById('floor-expansion-chk')?.checked || v.uses_expansion) ? true : false;
+  const combinedCap = {};
+  Object.keys(floorDefaultInv).forEach(k => { combinedCap[k] = (floorDefaultInv[k] || 0) * mult; });
+  if (incExp) {
+    Object.keys(floorExpansionInv).forEach(k => {
+      combinedCap[k] = (combinedCap[k] || 0) + (floorExpansionInv[k] || 0) * mult;
+    });
+  }
+  invList.innerHTML = Object.keys(combinedCap).map(sku => {
+    const cap = combinedCap[sku] || 0;
     const u = sku === 'openlock_clip' ? (v.clips_needed || 0) : (used[sku] || 0);
     const over = u > cap;
     return `<div style="display:flex; justify-content:space-between; color:${over ? '#fca5a5' : (u > 0 ? '#e5e7eb' : 'var(--muted)')};"><span>${escapeHtml(sku)}</span><b>${u}/${cap}</b></div>`;
   }).join('');
+
+  // Drop-on props: how many this floor uses vs the standard print pool
+  const propsBox = document.getElementById('floor-props-list');
+  if (propsBox) {
+    const pUsed = v.props_used || {};
+    const pool = v.prop_pool || {};
+    const keys = Object.keys(pool).concat(Object.keys(pUsed).filter(k => !(k in pool)));
+    const rows = keys.map(sku => {
+      const u = pUsed[sku] || 0, cap = pool[sku] || 0, extra = Math.max(0, u - cap);
+      const sp = floorCatalog[sku] || {};
+      return `<div style="display:flex; justify-content:space-between; gap:6px; color:${extra ? '#fbbf24' : (u > 0 ? '#e5e7eb' : 'var(--muted)')};" title="${escapeHtml(sp.mechanics || '')}">
+        <span><span style="display:inline-block; width:8px; height:8px; border-radius:2px; background:${escapeHtml(sp.color || '#888')}; margin-right:4px;"></span>${escapeHtml(sp.label || sku)}</span>
+        <b>${u}/${cap}${extra ? ` <span style="color:#fbbf24;">(print +${extra})</span>` : ''}</b></div>`;
+    }).join('');
+    const missing = (floorPropsUnplaced || []).length
+      ? `<div style="margin-top:4px; color:#fca5a5;">⚠️ No room for: ${escapeHtml([...new Set(floorPropsUnplaced)].map(n => `${floorPropsUnplaced.filter(x => x === n).length}× ${n}`).join(', '))}. Add a bigger room or set them by hand.</div>`
+      : '';
+    propsBox.innerHTML = `<div style="color:var(--muted);">Total props on map: <b style="color:#e5e7eb;">${v.total_props || 0}</b></div>` + rows + missing;
+  }
+  renderFloorSelected();
+}
+
+function renderFloorSelected() {
+  const box = document.getElementById('floor-selected-box');
+  if (!box) return;
+  const p = floorPlacements[floorSelectedIdx];
+  if (!p) { box.style.display = 'none'; return; }
+  const sp = rotatedSpecJS(p.sku, p.rotation || 0);
+  box.style.display = 'block';
+  box.innerHTML = `<div><b style="color:${sp.category === 'prop' ? '#fbbf24' : '#7dd3fc'};">${escapeHtml(p.label || sp.label)}</b>
+      <span style="color:var(--muted);">${escapeHtml(sp.label)} • ${sp.gx}×${sp.gy} at (${p.x}, ${p.y}) • ${p.rotation || 0}°</span></div>` +
+    (sp.category === 'prop' ? `<div style="margin-top:3px;"><b>${escapeHtml(sp.traversable || '')}</b>: ${escapeHtml(sp.mechanics || '')}</div>` : '');
 }
 
 function renderFloorCanvas() {
@@ -3922,19 +4088,79 @@ function renderFloorCanvas() {
   }
 
   // Draw floor tiles first, then strips on top
-  const ordered = floorPlacements.map((p, idx) => ({ p, idx })).sort((a, b) => {
-    const ca = floorCatalog[a.p.sku]?.category === 'strip' ? 1 : 0;
-    const cb = floorCatalog[b.p.sku]?.category === 'strip' ? 1 : 0;
-    return ca - cb;
-  });
+  const layer = (sku) => ({ strip: 1, prop: 2 }[floorCatalog[sku]?.category] || 0);
+  const ordered = floorPlacements.map((p, idx) => ({ p, idx })).sort((a, b) => layer(a.p.sku) - layer(b.p.sku));
 
   ordered.forEach(({ p, idx }) => {
     const sp = rotatedSpecJS(p.sku, p.rotation || 0);
     const px = p.x * FLOOR_PX, py = p.y * FLOOR_PX;
     const pw = sp.gx * FLOOR_PX, ph = sp.gy * FLOOR_PX;
+    const [bS, bN, bW, bE] = sp.borders;
 
-    ctx.fillStyle = sp.color || '#1e293b';
-    ctx.fillRect(px + 1, py + 1, pw - 2, ph - 2);
+    if (sp.category === 'prop') {
+      // Drop-on prop: colored token with a dashed outline and a short label
+      ctx.globalAlpha = 0.85;
+      ctx.fillStyle = sp.color || '#f59e0b';
+      ctx.beginPath();
+      ctx.roundRect(px + 3, py + 3, pw - 6, ph - 6, 4);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.setLineDash([3, 2]);
+      ctx.strokeStyle = idx === floorSelectedIdx ? '#38bdf8' : '#fde68a';
+      ctx.lineWidth = idx === floorSelectedIdx ? 2.5 : 1.5;
+      ctx.beginPath();
+      ctx.roundRect(px + 3, py + 3, pw - 6, ph - 6, 4);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      if (p.sku === 'prop_2x4_conveyor_belt') {
+        // Chevrons show the belt's direction (East at rotation 0)
+        ctx.strokeStyle = '#fde68a'; ctx.lineWidth = 1.5;
+        const steps = [[1, 0], [0, 1], [-1, 0], [0, -1]][((Math.round((p.rotation || 0) / 90) % 4) + 4) % 4];
+        const n = 3;
+        for (let i = 1; i <= n; i++) {
+          const cx0 = px + pw * (steps[0] ? i / (n + 1) : 0.5), cy0 = py + ph * (steps[1] ? i / (n + 1) : 0.5);
+          ctx.beginPath();
+          ctx.moveTo(cx0 - 4 * steps[0] - 4 * steps[1], cy0 - 4 * steps[1] - 4 * steps[0]);
+          ctx.lineTo(cx0, cy0);
+          ctx.lineTo(cx0 - 4 * steps[0] + 4 * steps[1], cy0 - 4 * steps[1] + 4 * steps[0]);
+          ctx.stroke();
+        }
+      }
+      ctx.fillStyle = '#0b0f19';
+      ctx.font = 'bold 9px sans-serif';
+      const short = (sp.label || '').split(/[ /]+/).map(w => w[0]).join('').slice(0, 3).toUpperCase();
+      ctx.fillText(pw >= 50 ? (sp.label || '').slice(0, Math.floor(pw / 6)) : short, px + 5, py + Math.min(ph - 5, 13));
+      return;
+    }
+
+    if (sp.shape === 'diag_wedge') {
+      // Right triangle clipped to the two open orthogonal edges (borders == 0)
+      ctx.beginPath();
+      if (!bS && !bW) {
+        ctx.moveTo(px + 1, py + 1); ctx.lineTo(px + 1, py + ph - 1); ctx.lineTo(px + pw - 1, py + ph - 1);
+      } else if (!bN && !bW) {
+        ctx.moveTo(px + 1, py + ph - 1); ctx.lineTo(px + 1, py + 1); ctx.lineTo(px + pw - 1, py + 1);
+      } else if (!bN && !bE) {
+        ctx.moveTo(px + 1, py + 1); ctx.lineTo(px + pw - 1, py + 1); ctx.lineTo(px + pw - 1, py + ph - 1);
+      } else {
+        ctx.moveTo(px + pw - 1, py + 1); ctx.lineTo(px + pw - 1, py + ph - 1); ctx.lineTo(px + 1, py + ph - 1);
+      }
+      ctx.closePath();
+      ctx.fillStyle = sp.color || '#0f3460';
+      ctx.fill();
+      ctx.strokeStyle = '#7dd3fc';
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+    } else {
+      ctx.fillStyle = sp.color || '#1e293b';
+      if (sp.shape && sp.shape.startsWith('cave')) {
+        ctx.beginPath();
+        ctx.roundRect(px + 1, py + 1, pw - 2, ph - 2, sp.shape === 'cave_chamber' ? 14 : 6);
+        ctx.fill();
+      } else {
+        ctx.fillRect(px + 1, py + 1, pw - 2, ph - 2);
+      }
+    }
 
     // Internal 1" V-groove lines
     if (sp.category !== 'strip') {
@@ -3997,7 +4223,9 @@ function setupFloorCanvasEvents() {
     const gy = (ev.clientY - r.top) / FLOOR_PX;
     floorSelectedIdx = -1;
     floorDragIdx = -1;
-    for (let i = floorPlacements.length - 1; i >= 0; i--) {
+    const layerOf = (i) => ({ strip: 1, prop: 2 }[floorCatalog[floorPlacements[i].sku]?.category] || 0);
+    const hitOrder = floorPlacements.map((_, i) => i).sort((a, b) => layerOf(b) - layerOf(a) || b - a);
+    for (const i of hitOrder) {
       const p = floorPlacements[i];
       const sp = rotatedSpecJS(p.sku, p.rotation || 0);
       if (gx >= p.x && gx <= p.x + sp.gx && gy >= p.y && gy <= p.y + sp.gy) {
@@ -4013,6 +4241,7 @@ function setupFloorCanvasEvents() {
       }
     }
     renderFloorCanvas();
+    renderFloorSelected();
   });
 
   window.addEventListener('mousemove', (ev) => {
@@ -4021,8 +4250,8 @@ function setupFloorCanvasEvents() {
     const gx = (ev.clientX - r.left) / FLOOR_PX - floorDragOffX;
     const gy = (ev.clientY - r.top) / FLOOR_PX - floorDragOffY;
     const p = floorPlacements[floorDragIdx];
-    const isStrip = floorCatalog[p.sku]?.category === 'strip';
-    const step = isStrip ? 1 : 2; // snap floor tiles to 2-inch OpenLOCK grid
+    const cat = floorCatalog[p.sku]?.category;
+    const step = (cat === 'strip' || cat === 'prop') ? 1 : 2; // floor tiles snap to the 2-inch OpenLOCK grid; strips & props to 1"
     p.x = Math.max(0, Math.round(gx / step) * step);
     p.y = Math.max(0, Math.round(gy / step) * step);
     renderFloorCanvas();
@@ -4243,6 +4472,7 @@ class AIHubHandler(BaseHTTPRequestHandler):
                 "ok": True,
                 "catalog": floor_generator.TILE_CATALOG,
                 "default_inventory": floor_generator.DEFAULT_INVENTORY,
+                "expansion_inventory": floor_generator.EXPANSION_INVENTORY,
                 "layouts": campaign_engine.list_floor_layouts(sys_key),
             })
             return
@@ -4544,6 +4774,11 @@ class AIHubHandler(BaseHTTPRequestHandler):
                 self._send_json({"ok": True, "node": row, "tree": campaign_engine.get_campaign_tree(body.get("campaign_system", ""))})
                 return
 
+            if path == "/api/campaign/map-props":
+                ok = campaign_engine.set_map_props(str(body.get("kind", "")), str(body.get("id", "")), body.get("props") or {})
+                self._send_json({"ok": ok, "tree": campaign_engine.get_campaign_tree(body.get("campaign_system", ""))})
+                return
+
             if path == "/api/campaign/beat":
                 row = campaign_engine.upsert_beat(body)
                 self._send_json({"ok": True, "beat": row, "tree": campaign_engine.get_campaign_tree(body.get("campaign_system", ""))})
@@ -4648,6 +4883,7 @@ class AIHubHandler(BaseHTTPRequestHandler):
                 inv = floor_generator.scaled_inventory(
                     int(body.get("bundle_multiplier", 1)),
                     body.get("inventory"),
+                    include_expansion=bool(body.get("include_expansion", False)),
                 )
                 val = floor_generator.validate_layout(body.get("placements") or [], inv)
                 self._send_json({"ok": True, "inventory": inv, "validation": val})
@@ -4657,6 +4893,7 @@ class AIHubHandler(BaseHTTPRequestHandler):
                 inv = floor_generator.scaled_inventory(
                     int(body.get("bundle_multiplier", 1)),
                     body.get("inventory"),
+                    include_expansion=bool(body.get("include_expansion", False)),
                 )
                 placements = body.get("placements") or []
                 val = floor_generator.validate_layout(placements, inv)
